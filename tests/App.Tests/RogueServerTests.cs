@@ -22,7 +22,7 @@ public class RogueServerTests : IDisposable
     public void Dispose() => _folder.Dispose();
 
     /// <summary>Logs the app in, sends the given messages, and returns the app's answers until it is quiet.</summary>
-    private async Task<(MainViewModel App, List<Message> Answers)> RunAgainst(bool userAccepts, params Message[] lies)
+    private async Task<(MainViewModel App, List<Message> Answers, Stage Stage)> RunAgainst(bool userAccepts, params Message[] lies)
     {
         using var certificate = ServerCertificate.LoadOrCreate(_folder.File("rogue.pfx"));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -39,10 +39,10 @@ public class RogueServerTests : IDisposable
         await using var tls = new SslStream(client.GetStream());
         await tls.AuthenticateAsServerAsync(certificate);
         var frames = new FrameStream(tls);
-        await frames.ReadAsync(1024, default);
+        var hello = (Hello)Message.Decode((await frames.ReadAsync(1024, default))!.Value);
         await frames.WriteAsync(new Challenge(new byte[32]).Encode(), default);
         await frames.ReadAsync(1024, default);
-        await frames.WriteAsync(new Welcome(new DeviceId(111_111_111)).Encode(), default);
+        await frames.WriteAsync(new Welcome(hello.Id).Encode(), default);
         foreach (var lie in lies)
         {
             await frames.WriteAsync(lie.Encode(), default);
@@ -64,14 +64,15 @@ public class RogueServerTests : IDisposable
             // quiet
         }
 
+        var stage = app.Stage;
         await app.DisposeAsync();
-        return (app, answers);
+        return (app, answers, stage);
     }
 
     [Fact]
     public async Task A_session_that_the_user_did_not_accept_is_refused()
     {
-        var (app, answers) = await RunAgainst(userAccepts: false,
+        var (app, answers, _) = await RunAgainst(userAccepts: false,
             new Incoming(5, Stranger, SessionMode.RemoteControl, ""),
             new SessionStarted(5, Stranger, SessionRole.Host),
             new Data(5, [65]));
@@ -82,7 +83,7 @@ public class RogueServerTests : IDisposable
     [Fact]
     public async Task A_session_out_of_nowhere_is_refused()
     {
-        var (app, answers) = await RunAgainst(userAccepts: false,
+        var (app, answers, _) = await RunAgainst(userAccepts: false,
             new SessionStarted(6, Stranger, SessionRole.Controller),
             new Data(6, [65]));
         Assert.Empty(app.Messages);
@@ -92,19 +93,19 @@ public class RogueServerTests : IDisposable
     [Fact]
     public async Task A_new_request_cannot_push_away_a_session()
     {
-        var (app, answers) = await RunAgainst(userAccepts: true,
+        var (app, answers, stage) = await RunAgainst(userAccepts: true,
             new Incoming(5, Stranger, SessionMode.RemoteControl, ""),
             new SessionStarted(5, Stranger, SessionRole.Host),
             new Incoming(9, new DeviceId(333_333_333), SessionMode.RemoteControl, ""));
-        Assert.Equal(new Answer(9, false), answers[^1]);
-        Assert.Equal(Stage.Verifying, app.Stage);
+        Assert.Equal(new Answer(9, AnswerKind.Busy), answers[^1]);
+        Assert.Equal(Stage.Verifying, stage);
         Assert.Equal(Stranger.ToString(), app.PeerId);
     }
 
     [Fact]
     public async Task Text_that_is_not_encrypted_is_never_shown()
     {
-        var (app, answers) = await RunAgainst(userAccepts: true,
+        var (app, answers, _) = await RunAgainst(userAccepts: true,
             new Incoming(5, Stranger, SessionMode.RemoteControl, ""),
             new SessionStarted(5, Stranger, SessionRole.Host),
             new Data(5, [1, 65]));

@@ -135,12 +135,15 @@ public class MainViewModelTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task First_start_asks_for_the_server_and_remembers_it()
+    public async Task First_start_asks_nothing_and_another_server_can_be_chosen()
     {
         var pc = NewPc();
         await pc.App.StartAsync();
-        Assert.True(pc.App.IsEditingServer);
+        Assert.False(pc.App.IsEditingServer);
+        Assert.Matches(@"^\d{3} \d{3} \d{3}$", pc.App.MyId);
+        var id = pc.App.MyId;
 
+        await pc.App.EditServer();
         pc.App.ServerCode = "not a code";
         await pc.App.SaveServerAsync();
         Assert.NotNull(pc.App.ServerCodeError);
@@ -151,14 +154,17 @@ public class MainViewModelTests : IAsyncLifetime
         Assert.Null(pc.App.ServerCodeError);
         Assert.False(pc.App.IsEditingServer);
         await pc.Until(a => a.IsOnline, "online");
-        Assert.Matches(@"^\d{3} \d{3} \d{3}$", pc.App.MyId);
+        Assert.Equal(id, pc.App.MyId); // no server gives out IDs
 
-        Assert.Equal(ServerCode, new AppSettings(_folder.File("pc0")).Now.ServerCode);
+        Assert.Equal(ServerCode, new AppSettings(_folder.File("pc0")).Now.InternetServer);
         var again = new Pc(_folder.File("pc0"));
         _pcs.Add(again);
         await again.App.StartAsync();
-        Assert.False(again.App.IsEditingServer);
         await again.Until(a => a.IsOnline, "online after the next start");
+
+        again.App.UsualServerCommand.Execute(null);
+        await again.Until(a => !a.IsOnline, "the usual server, which does not exist yet");
+        Assert.Null(new AppSettings(_folder.File("pc0")).Now.InternetServer);
     }
 
     [Fact]
@@ -810,7 +816,7 @@ public class MainViewModelTests : IAsyncLifetime
         pc.App.PropertyChanged += (_, _) => seen += pc.App.LinkText;
         await Task.WhenAll(pc.App.SaveServerAsync(), pc.App.SaveServerAsync(), pc.App.SaveServerAsync());
         await Task.Delay(1500);
-        Assert.Equal("Server online", pc.App.LinkText);
+        Assert.Equal("Online", pc.App.LinkText);
         Assert.DoesNotContain("already open", seen);
     }
 
@@ -852,6 +858,6 @@ public class MainViewModelTests : IAsyncLifetime
     {
         Directory.CreateDirectory(_folder.File("pc9"));
         File.WriteAllText(_folder.File("pc9/settings.json"), "{ broken");
-        Assert.Null(new AppSettings(_folder.File("pc9")).Now.ServerCode);
+        Assert.Null(new AppSettings(_folder.File("pc9")).Now.InternetServer);
     }
 }

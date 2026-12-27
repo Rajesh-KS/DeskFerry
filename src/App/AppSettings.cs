@@ -15,11 +15,14 @@ public sealed record SavedAccess(string Id, string Secret);
 
 public sealed record SettingsContent
 {
-    /// <summary>The server that this PC uses, unless it is the server itself.</summary>
-    public string? ServerCode { get; init; }
+    /// <summary>The server for other networks. Null for the one of DeskFerry.</summary>
+    public string? InternetServer { get; init; }
 
-    /// <summary>This PC is the server.</summary>
-    public bool RunsServer { get; init; }
+    /// <summary>Which of the IDs of its key this PC uses, see <see cref="Core.DeviceId.For"/>.</summary>
+    public int IdChoice { get; init; }
+
+    /// <summary>PCs in the same network cannot find this one. They can still use the internet.</summary>
+    public bool HidesInNetwork { get; init; }
     public string? PcName { get; init; }
     public string? ReceiveFolder { get; init; }
     public bool AlwaysUsesServer { get; init; }
@@ -45,12 +48,14 @@ public sealed class AppSettings
         }
         catch (JsonException)
         {
-            // Damaged: the app asks for the server code again. The damaged file is kept.
+            // Damaged: the app starts with the usual settings. The damaged file is kept.
             File.Copy(_file, _file + ".damaged", overwrite: true);
         }
 
         if (Now.Devices is null)
             Now = Now with { Devices = [] };
+        if (Now.IdChoice is < 0 or >= Core.DeviceId.Choices)
+            Now = Now with { IdChoice = 0 };
     }
 
     public string Folder { get; }

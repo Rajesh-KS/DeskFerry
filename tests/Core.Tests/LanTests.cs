@@ -36,9 +36,9 @@ public class LanTests
     public async Task A_pc_is_found_by_its_id()
     {
         var (portA, portB) = (FreePort(), FreePort());
-        var finder = new LocalNetwork(portA, [new(IPAddress.Loopback, portA), new(IPAddress.Loopback, portB)]);
+        var finder = new LanFinder(portA, [new(IPAddress.Loopback, portA), new(IPAddress.Loopback, portB)]);
         using var a = finder.Announce(Mine, 7001, Fingerprint);
-        using var b = new LocalNetwork(portB, []).Announce(Other, 7002, Fingerprint);
+        using var b = new LanFinder(portB, []).Announce(Other, 7002, Fingerprint);
 
         Assert.Equal(new ServerAddress("127.0.0.1", 7001, Fingerprint), await finder.FindAsync(Mine, Soon));
         Assert.Equal(new ServerAddress("127.0.0.1", 7002, Fingerprint), await finder.FindAsync(Other, Soon));
@@ -51,7 +51,7 @@ public class LanTests
     public async Task An_answer_with_another_number_is_ignored()
     {
         using var liar = new UdpDatagrams();
-        var finder = new LocalNetwork(liar.Port, [new(IPAddress.Loopback, liar.Port)]);
+        var finder = new LanFinder(liar.Port, [new(IPAddress.Loopback, liar.Port)]);
         var finding = finder.FindAsync(Mine, Soon);
         var (question, from) = (await liar.ReceiveAsync())!.Value;
         var wrong = LanMessages.Answer(LanMessages.Ask(RandomNumberGenerator.GetBytes(16), Mine), Mine, 1, Fingerprint)!;
@@ -65,10 +65,10 @@ public class LanTests
     {
         // The app and the service for the locked PC. A broadcast reaches both, if the system has a network.
         var port = FreePort();
-        var network = new LocalNetwork(port);
+        var network = new LanFinder(port);
         using var app = network.Announce(Mine, 7001, Fingerprint);
         using var service = network.Announce(Other, 7002, Fingerprint);
-        if (!LocalNetwork.HasBroadcast)
+        if (!LanFinder.HasBroadcast)
             return;
         Assert.Equal(7001, (await network.FindAsync(Mine, TimeSpan.FromSeconds(2)))?.Port);
         Assert.Equal(7002, (await network.FindAsync(Other, TimeSpan.FromSeconds(2)))?.Port);

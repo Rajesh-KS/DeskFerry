@@ -1,5 +1,6 @@
 using DeskFerry.Core;
 using DeskFerry.Core.Direct;
+using DeskFerry.Core.Lan;
 using DeskFerry.Core.Session;
 
 namespace DeskFerry.App;
@@ -11,6 +12,9 @@ public sealed record AppDevices(
     ISoundDevices Sound, Func<ServerAddress, IDirectNetwork> OpenNetwork,
     ISecretStore Secrets, IStartup Startup)
 {
+    /// <summary>To find PCs in the same network and to be found there. Without it only the internet server is used.</summary>
+    public LanFinder? Network { get; init; }
+
     /// <summary>For the service: it never asks anybody, so only the access password opens it.</summary>
     public bool NeedsAccessPassword { get; init; }
 

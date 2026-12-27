@@ -12,11 +12,14 @@ public sealed class SettingsViewModel : Observable
     private readonly AppSettings _settings;
     private readonly AppDevices _devices;
     private readonly OwnAccess _access;
-    private readonly Func<DeviceId?> _me;
+    private readonly Func<DeviceId> _me;
+    private readonly Func<Task> _restart;
 
-    /// <param name="me">The ID of this PC, or null while it is offline.</param>
-    public SettingsViewModel(AppSettings settings, AppDevices devices, OwnAccess access, Func<DeviceId?> me)
+    /// <param name="me">The ID of this PC.</param>
+    /// <param name="restart">After a change of how this PC can be reached.</param>
+    public SettingsViewModel(AppSettings settings, AppDevices devices, OwnAccess access, Func<DeviceId> me, Func<Task> restart)
     {
+        _restart = restart;
         _settings = settings;
         _devices = devices;
         _access = access;
@@ -72,6 +75,17 @@ public sealed class SettingsViewModel : Observable
 
     public bool ConnectsDirectly { get => !_settings.Now.AlwaysUsesServer; set => Save(s => s with { AlwaysUsesServer = !value }); }
 
+    /// <summary>PCs in the same network find this one by its ID, without the internet.</summary>
+    public bool IsFoundInNetwork
+    {
+        get => !_settings.Now.HidesInNetwork;
+        set
+        {
+            Save(s => s with { HidesInNetwork = !value });
+            _ = _restart();
+        }
+    }
+
     // Access password
 
     public bool IsAccessOn => _access.IsOn;
@@ -118,17 +132,11 @@ public sealed class SettingsViewModel : Observable
             return;
         }
 
-        if (_me() is not { } me)
-        {
-            AccessError = "Connect to the server first. The password belongs to the ID of this PC.";
-            return;
-        }
-
         AccessError = "";
         IsWorking = true;
         try
         {
-            await _access.TurnOnAsync(NewPassword, me);
+            await _access.TurnOnAsync(NewPassword, _me());
             (NewPassword, Repeated, Suggested) = ("", "", "");
             if (!KeepsRunning)
                 KeepsRunning = true; // or this PC could not be reached after closing the window

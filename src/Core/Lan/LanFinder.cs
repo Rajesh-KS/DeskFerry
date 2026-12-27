@@ -9,7 +9,7 @@ namespace DeskFerry.Core.Lan;
 /// <summary>Finds PCs in the same network by their ID, without any server.</summary>
 /// <param name="port">All PCs listen on the same port for questions.</param>
 /// <param name="targets">Whom to ask. Null means everybody in the networks of this PC; tests name them.</param>
-public sealed class LocalNetwork(int port = LocalNetwork.DefaultPort, IPEndPoint[]? targets = null)
+public sealed class LanFinder(int port = LanFinder.DefaultPort, IPEndPoint[]? targets = null)
 {
     public const int DefaultPort = 7444;
 

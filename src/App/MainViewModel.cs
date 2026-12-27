@@ -5,6 +5,7 @@ using DeskFerry.Core.Client;
 using DeskFerry.Core.Audio;
 using DeskFerry.Core.Direct;
 using DeskFerry.Core.Files;
+using DeskFerry.Core.Lan;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using DeskFerry.Core.Session;
@@ -47,6 +48,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>For the access password. Nobody else can connect meanwhile, so it is short.</summary>
     private static readonly TimeSpan UnattendedTime = TimeSpan.FromMinutes(1);
 
+    /// <summary>A PC in the same network answers within milliseconds, if it is there.</summary>
+    private static readonly TimeSpan FindTime = TimeSpan.FromMilliseconds(700);
+
     private readonly DeviceKey _key;
     private readonly AppSettings _settings;
     private readonly AppDevices _devices;
@@ -56,12 +60,15 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private readonly PasswordGuard _guard = new(TimeProvider.System);
     private readonly Command[] _commands;
 
-    private ServerClient? _client;
-    private CancellationTokenSource _stop = new();
-    private Task _running = Task.CompletedTask;
+    private LanHost? _lanHost;
+    private Line? _home; // to the server in this app, for calls from the same network
+    private Line? _net; // to the server on the internet
+    private Line? _visit; // to the server in the app of the PC that we call
+    private volatile Line? _line; // the one of the session or call
+    private TaskCompletionSource<bool>? _visiting;
+    private uint _calls; // counts calls, to notice that one was cancelled while it looked for the PC
     private Task _restarting = Task.CompletedTask;
     private volatile uint _session;
-    private ServerAddress? _server;
     private volatile SecureSession? _secure;
     private volatile SessionRoute? _route;
     private volatile DirectPath? _path;
@@ -78,10 +85,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private Access _access = Access.Ask;
     private string? _savedSecret; // the stretched access password of the PC that we connect to
     private readonly OwnAccess _ownAccess;
-    private readonly OwnServer _ownServer;
 
-    public MainViewModel(DeviceKey key, AppSettings settings, AppDevices devices, Func<Action, Task> onUi, TimeSpan? passwordTime = null,
-        int serverPort = ServerAddress.DefaultPort)
+    public MainViewModel(DeviceKey key, AppSettings settings, AppDevices devices, Func<Action, Task> onUi, TimeSpan? passwordTime = null)
     {
         _passwordTime = passwordTime ?? TimeSpan.FromMinutes(5);
         _key = key;
@@ -90,19 +95,16 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         _history = new SessionHistory(settings.Folder);
         _onUi = onUi;
         _ownAccess = new OwnAccess(settings, devices.Secrets);
-        _ownServer = new OwnServer(Path.Combine(settings.Folder, "server"), serverPort);
-        _ownServer.NetworkChanged += () => _ = _onUi(ShowServer);
-        Settings = new SettingsViewModel(settings, devices, _ownAccess, () => IsOnline ? _me : null);
+        Settings = new SettingsViewModel(settings, devices, _ownAccess, () => _me, RestartAsync);
         Devices = new DevicesViewModel(settings, CheckAsync, ConnectAsync);
         _commands =
         [
             SaveServerCommand = new Command(SaveServerAsync),
             EditServerCommand = new Command(EditServer),
-            StartServerCommand = new Command(StartServerAsync, () => !IsStartingServer),
-            StopServerCommand = new Command(StopServerAsync, () => IsServer),
+            UsualServerCommand = new Command(UseUsualServerAsync, () => _settings.Now.InternetServer is not null),
             SaveDeviceCommand = new Command(SaveDevice, () => CanSaveDevice),
             RetryCommand = new Command(RestartAsync, () => _link.State == LinkState.Stopped),
-            CheckCommand = new Command(CheckPartnerAsync, () => IsOnline && DeviceId.TryParse(PartnerId, out _)),
+            CheckCommand = new Command(CheckPartnerAsync, () => DeviceId.TryParse(PartnerId, out _)),
             ConnectCommand = new Command(ConnectAsync, () => CanConnect && DeviceId.TryParse(PartnerId, out _)),
             AcceptCommand = new Command(AcceptAsync, () => Stage == Stage.Asked),
             DeclineCommand = new Command(DeclineAsync, () => Stage == Stage.Asked),
@@ -126,8 +128,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public Command SaveDeviceCommand { get; }
     public Command SaveServerCommand { get; }
     public Command EditServerCommand { get; }
-    public Command StartServerCommand { get; }
-    public Command StopServerCommand { get; }
+    public Command UsualServerCommand { get; }
     public Command RetryCommand { get; }
     public Command CheckCommand { get; }
     public Command ConnectCommand { get; }
@@ -155,44 +156,49 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public bool ShowsSecurity => ShowsPages && IsSecurity;
     public bool ShowsSettings => ShowsPages && IsSettings;
 
-    // Server
+    // The network. The user does not have to care about servers; the settings show the one on the internet.
 
     /// <summary>What the user types or pastes.</summary>
     public string ServerCode { get => field; set => Set(ref field, value); } = "";
     public string? ServerCodeError { get => field; private set => Set(ref field, value); }
     public bool IsEditingServer { get => field; private set => Set(ref field, value); }
-    public bool CanCancelEditing => _settings.Now is { RunsServer: true } or { ServerCode: not null };
 
-    /// <summary>The server that this PC connects to. Not for other PCs: here it can be an address that means "this PC".</summary>
-    public string UsedServerCode => (_settings.Now.RunsServer ? _ownServer.Code : _settings.Now.ServerCode) ?? "";
-    public string ServerText => _settings.Now.RunsServer ? "This PC" : UsedServerCode;
-
-    /// <summary>The server inside this app is running.</summary>
-    public bool IsServer { get => field; private set => Set(ref field, value); }
-    public bool NeedsServer => !IsServer;
-    public bool IsStartingServer { get => field; private set => Set(ref field, value); }
-
-    /// <summary>The server codes for the other PCs, while this PC is the server.</summary>
-    public IReadOnlyList<SharedCode> SharedCodes { get => field; private set => Set(ref field, value); } = [];
-    public bool HasNoNetwork => IsServer && SharedCodes.Count == 0;
+    /// <summary>The server for PCs in other networks. Can be empty.</summary>
+    public string UsedServerCode => _settings.Now.InternetServer ?? ProductInfo.InternetServer;
+    public string ServerText => _settings.Now.InternetServer ?? (ProductInfo.InternetServer.Length > 0 ? "The server of DeskFerry" : "None yet: only PCs in the same network");
 
     private LinkChanged _link = new(LinkState.Connecting);
+
+    /// <summary>Reachable from other networks.</summary>
     public bool IsOnline => _link.State == LinkState.Online;
-    public bool IsStopped => _link.State == LinkState.Stopped;
+    public bool IsStopped => _link is { State: LinkState.Stopped, Problem: not null };
+
+    /// <summary>This PC can connect at least in its own network.</summary>
+    public bool IsReady => IsOnline || _devices.Network is not null && IsInNetwork;
+    private bool IsInNetwork { get; set; }
+
     public string LinkText => _link switch
     {
-        { State: LinkState.Online } => IsServer ? "This PC is the server" : "Server online",
-        { State: LinkState.Connecting } => "Connecting to the server…",
-        { Problem: LinkProblem.Unreachable } => "Cannot reach the server. Trying again…",
-        { Problem: LinkProblem.Lost } => "Lost the server. Trying again…",
+        { State: LinkState.Online } => "Online",
+        { State: LinkState.Connecting } => "Connecting…",
+        { Problem: LinkProblem.NotTrusted } => "This is not the server in your server code. Check the code.",
+        { Problem: LinkProblem.WrongVersion } => "The app and the internet server have different versions.",
+        { Problem: LinkProblem.Replaced } => "DeskFerry is already open with this ID somewhere else.",
+        { Problem: LinkProblem.LoginFailed } => "The internet server refused this PC.",
+        _ when IsReady => "This network only",
         { Problem: LinkProblem.TooMany } => "The server is limiting this network. Trying again…",
         { Problem: LinkProblem.ServerProblem } => "The server has a problem. Trying again…",
-        { Problem: LinkProblem.NotTrusted } => "This is not the server in your server code. Check the code.",
-        { Problem: LinkProblem.WrongVersion } => "The app and the server have different versions.",
-        { Problem: LinkProblem.Replaced } => "DeskFerry is already open with this ID somewhere else.",
-        { Problem: LinkProblem.LoginFailed } => "The server refused this PC.",
-        _ => _settings.Now.RunsServer ? "The server on this PC is not running." : "Not connected.",
+        { Problem: LinkProblem.Lost } => "Lost the internet server. Trying again…",
+        { Problem: LinkProblem.Unreachable } => "Cannot reach the internet server. Trying again…",
+        _ => "No network",
     };
+
+    /// <summary>What <see cref="LinkText"/> means for the user.</summary>
+    public string LinkHint => IsOnline ? "This PC can connect with any PC that is online."
+        : _link.State == LinkState.Connecting ? ""
+        : !IsReady ? ""
+        : UsedServerCode.Length == 0 ? "PCs in the same network can connect."
+        : "PCs in the same network can connect. The internet server does not answer.";
 
     // This PC
 
@@ -335,94 +341,58 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     public async Task StartAsync()
     {
-        ServerCode = _settings.Now.ServerCode ?? "";
-        IsEditingServer = !CanCancelEditing;
+        ServerCode = _settings.Now.InternetServer ?? "";
         await RestartAsync();
     }
 
     public async Task SaveServerAsync()
     {
+        if (ServerCode.Trim().Length == 0)
+        {
+            await UseUsualServerAsync();
+            return;
+        }
+
         if (!ServerAddress.TryParse(ServerCode, out var address))
         {
-            ServerCodeError = "This is not a server code. It looks like address:7443#long-code.";
+            ServerCodeError = "This is not the address of a server. It looks like https://name or address:7443#long-code.";
             return;
         }
 
-        if (!SaveServer(s => s with { ServerCode = address.ToString(), RunsServer = false }))
+        if (!SaveServer(address.ToString()))
             return;
-        ServerCodeError = null;
         ServerCode = address.ToString();
-        IsEditingServer = false;
         await RestartAsync();
     }
 
-    /// <summary>This PC becomes the server for itself and for everyone who gets its code.</summary>
-    public async Task StartServerAsync()
+    private async Task UseUsualServerAsync()
     {
-        if (IsStartingServer || !SaveServer(s => s with { RunsServer = true }))
+        if (!SaveServer(null))
             return;
-        IsStartingServer = true;
-        ServerCodeError = null;
-        try
-        {
-            await RestartAsync();
-            if (_ownServer.IsRunning)
-            {
-                if (!Settings.KeepsRunning)
-                    Settings.KeepsRunning = true; // closing the window would cut off the others
-                IsEditingServer = true; // the code to give away
-            }
-            else
-            {
-                SaveServer(s => s with { RunsServer = false });
-                await RestartAsync(); // back to the server used before, if there is one
-            }
-        }
-        finally
-        {
-            IsStartingServer = false;
-        }
-    }
-
-    /// <summary>Its key and the IDs are kept, for the next time.</summary>
-    public async Task StopServerAsync()
-    {
-        if (!SaveServer(s => s with { RunsServer = false }))
-            return;
-        ServerCodeError = null;
-        ServerCode = _settings.Now.ServerCode ?? "";
+        ServerCode = "";
         await RestartAsync();
     }
 
-    private bool SaveServer(Func<SettingsContent, SettingsContent> change)
+    private bool SaveServer(string? server)
     {
         try
         {
-            _settings.Change(change);
-            return true;
+            _settings.Change(s => s with { InternetServer = server });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             ServerCodeError = $"Could not save: {e.Message}";
             return false;
         }
-    }
 
-    private void ShowServer()
-    {
-        IsServer = _ownServer.IsRunning;
-        SharedCodes = _ownServer.Shared;
-        Changed(nameof(NeedsServer));
-        Changed(nameof(HasNoNetwork));
-        Changed(nameof(ServerText));
-        Changed(nameof(LinkText));
+        ServerCodeError = null;
+        IsEditingServer = false;
+        return true;
     }
 
     public Task EditServer()
     {
-        if (IsEditingServer && !CanCancelEditing)
-            return Task.CompletedTask;
-        ServerCode = _settings.Now.ServerCode ?? "";
+        ServerCode = _settings.Now.InternetServer ?? "";
         ServerCodeError = null;
         IsEditingServer = !IsEditingServer;
         return Task.CompletedTask;
@@ -430,25 +400,22 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     public async Task CheckPartnerAsync()
     {
-        if (_client is null || !IsOnline || !DeviceId.TryParse(PartnerId, out var id))
+        if (!DeviceId.TryParse(PartnerId, out var id))
             return;
-        var answer = await _client.CheckAsync(id);
+        var status = await CheckAsync(id);
         await _onUi(() =>
         {
             if (DeviceId.TryParse(PartnerId, out var now) && now == id) // not typed over in the meantime
-                PartnerStatus = answer switch
-                {
-                    Availability.Online => "Online",
-                    Availability.Offline => "Offline",
-                    _ => "Try again later",
-                };
+                PartnerStatus = status;
         });
     }
 
     /// <summary>Cancelled so quickly that the server's answer to the request is still on its way.</summary>
     private bool Cancelled { get => field; set => Set(ref field, value); }
 
-    private bool CanConnect => IsOnline && Stage == Stage.Idle && !Cancelled;
+    private bool CanConnect => (IsOnline || _devices.Network is not null) && Stage == Stage.Idle && !Cancelled;
+
+    private Task<ServerAddress?> FindAsync(DeviceId id) => _devices.Network?.FindAsync(id, FindTime) ?? Task.FromResult<ServerAddress?>(null);
 
     /// <summary>For a PC of one's own: nobody has to accept, but it needs the access password of that PC.</summary>
     public bool UsesAccessPassword { get => field; set => Set(ref field, value); }
@@ -471,14 +438,16 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     private async Task<string> CheckAsync(DeviceId id)
     {
-        if (_client is not { } client || !IsOnline)
-            return "";
-        return await client.CheckAsync(id) switch
-        {
-            Availability.Online => "Online",
-            Availability.Offline => "Offline",
-            _ => "Try again later",
-        };
+        var near = FindAsync(id);
+        var isOnline = IsOnline;
+        var far = isOnline && _net is { } net ? net.CheckAsync(id) : Task.FromResult(Availability.Offline);
+        if (await Task.WhenAny(near, far) == near && await near is not null)
+            return "Online"; // the internet can take longer
+        return await far == Availability.Online || await near is not null ? "Online"
+            : await far == Availability.TryLater ? "Try again later"
+            : isOnline ? "Offline"
+            : _devices.Network is null ? ""
+            : "Not in this network";
     }
 
     private Task ConnectAsync(SavedDevice device)
@@ -491,7 +460,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     public async Task ConnectAsync()
     {
-        if (_client is null || !CanConnect || !DeviceId.TryParse(PartnerId, out var id))
+        if (!CanConnect || !DeviceId.TryParse(PartnerId, out var id))
             return;
         _access = UsesAccessPassword ? Access.Password : Access.Ask;
         NeedsAccessPassword = UsesAccessPassword;
@@ -504,7 +473,48 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         AskedName = "";
         Stage = Stage.Calling;
         _sessionMode = Mode;
-        await _client.SendAsync(new Connect(id, Mode, Settings.UsedName, _access)); // if the link is gone, the link event resets the stage
+        var call = ++_calls;
+        if (id == _me)
+        {
+            BecomeIdle("That is the ID of this PC.");
+            return;
+        }
+
+        // The same network first: it is faster and needs nobody else.
+        var line = await FindAsync(id) is { } near && IsStillCalling() ? await VisitAsync(near) : null;
+        await _onUi(() =>
+        {
+            if (!IsStillCalling())
+                return;
+            line ??= IsOnline ? _net : null;
+            _line = line;
+            if (line is null)
+                BecomeIdle(UsedServerCode.Length == 0
+                    ? $"{id} is not in this network."
+                    : $"{id} is not in this network, and the internet server does not answer.");
+        });
+        if (line is not null && line == _line)
+            await line.SendAsync(new Connect(id, Mode, Settings.UsedName, _access)); // if the link is gone, the link event resets the stage
+
+        bool IsStillCalling() => call == _calls && Stage == Stage.Calling;
+    }
+
+    /// <summary>Opens a connection to the server in the app of the other PC. Null if that does not work.</summary>
+    private async Task<Line?> VisitAsync(ServerAddress near)
+    {
+        await EndVisitAsync();
+        var visiting = _visiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var visit = _visit = new Line(near, _key, _me, ReceiveAsync, new ClientOptions { Once = true, ConnectTime = TimeSpan.FromSeconds(4) });
+        visit.Start(ShowMistakeAsync);
+        return await visiting.Task ? visit : null;
+    }
+
+    private Task EndVisitAsync()
+    {
+        var visit = _visit;
+        _visit = null;
+        _visiting?.TrySetResult(false);
+        return visit?.StopAsync() ?? Task.CompletedTask;
     }
 
     public Task AcceptAsync()
@@ -512,15 +522,17 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         if (Stage != Stage.Asked)
             return Task.CompletedTask;
         _accepted = true;
-        return SendAsync(new Answer(_session, true));
+        return SendAsync(new Answer(_session, AnswerKind.Yes));
     }
 
     public Task DeclineAsync()
     {
         if (Stage != Stage.Asked)
             return Task.CompletedTask;
+        var line = _line;
+        _line = null;
         Stage = Stage.Idle;
-        return SendAsync(new Answer(_session, false));
+        return line?.SendAsync(new Answer(_session, AnswerKind.No)).AsTask() ?? Task.CompletedTask;
     }
 
     /// <summary>Also lifts a block after wrong passwords.</summary>
@@ -582,8 +594,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             return;
         if (Stage == Stage.Verifying && IsHost)
             _guard.Renew(); // it may have been told to the wrong person
-        Cancelled = _session == 0;
-        if (Cancelled)
+        Cancelled = _session == 0 && _line is not null && _line == _net; // its answer is still on the way
+        if (_session == 0)
             BecomeIdle("");
         else
             await EndAsync(Stage == Stage.Calling ? "" : "The session has ended.");
@@ -631,16 +643,18 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        await _stop.CancelAsync();
-        await _running;
-        await _ownServer.StopAsync();
+        await StopLinesAsync();
     }
 
     private async Task EndAsync(string notice)
     {
-        var session = _session;
+        var (session, line, visit) = (_session, _line, _visit);
+        _visit = null; // it still has to say goodbye
         BecomeIdle(notice);
-        await SendAsync(new EndSession(session));
+        if (line is not null)
+            await line.SendAsync(new EndSession(session));
+        if (visit is not null)
+            await visit.StopAsync();
     }
 
     /// <summary>Every way out of a session goes through here.</summary>
@@ -653,6 +667,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             Changed(nameof(IsHistoryEmpty));
         }
 
+        _line = null;
+        _ = EndVisitAsync();
         _secure?.Close();
         _secure = null;
         _route = null;
@@ -684,8 +700,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     private async Task SendAsync(Message message)
     {
-        if (_client is not null)
-            await _client.SendAsync(message);
+        if (_line is { } line)
+            await line.SendAsync(message);
     }
 
     /// <summary>One restart at a time, or two connections with the same key would fight.</summary>
@@ -694,61 +710,57 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private async Task RestartAfterAsync(Task previous)
     {
         await previous;
-        await _stop.CancelAsync();
-        await _running;
-        SetLink(new LinkChanged(LinkState.Connecting));
-        string? problem = null;
-        if (_settings.Now.RunsServer)
-            ServerCodeError = problem = await _ownServer.StartAsync();
+        await StopLinesAsync();
+        _me = DeviceId.For(_key.PublicKey, _settings.Now.IdChoice);
+        MyId = _me.ToString();
+        if (!_ownAccess.Follow(_me))
+            Notice = "This PC has a new ID, so its access password was turned off. Set it again in the settings.";
+        Settings.ShowAccess();
+
+        if (_devices.Network is { } network && !_settings.Now.HidesInNetwork && await LanHost.StartAsync(network, _me, _key.PublicKey) is { } host)
+        {
+            _lanHost = host;
+            _home = new Line(host.Address, _key, _me, ReceiveAsync);
+            _home.Start(ShowMistakeAsync);
+        }
+
+        if (ServerAddress.TryParse(UsedServerCode, out var address))
+        {
+            SetLink(new LinkChanged(LinkState.Connecting));
+            _net = new Line(address, _key, _me, ReceiveAsync);
+            _net.Start(ShowMistakeAsync);
+        }
         else
-            await _ownServer.StopAsync();
-        ShowServer();
-        if (problem is not null)
-        {
-            IsEditingServer = true;
-            SetLink(new LinkChanged(LinkState.Stopped));
-            return;
-        }
-
-        if (!ServerAddress.TryParse(UsedServerCode, out var address))
-        {
-            IsEditingServer = true;
-            return;
-        }
-
-        _stop = new CancellationTokenSource();
-        _server = address;
-        _client = new ServerClient(address, _key, ReceiveAsync);
-        _running = RunAsync(_client, _stop.Token);
+            SetLink(new LinkChanged(LinkState.Stopped)); // nothing is wrong, there is just none
     }
 
-    private async Task RunAsync(ServerClient client, CancellationToken stop)
+    private async Task StopLinesAsync()
     {
-        try
-        {
-            await Task.Run(() => client.RunAsync(stop), CancellationToken.None); // keep the network off the UI thread
-        }
-        catch (Exception e) when (!stop.IsCancellationRequested)
-        {
-            // A mistake in the app itself. Show it instead of waiting forever.
-            await _onUi(() =>
-            {
-                SetLink(new LinkChanged(LinkState.Stopped));
-                Notice = $"Unexpected error: {e.Message}";
-            });
-        }
+        var (net, home, host) = (_net, _home, _lanHost);
+        (_net, _home, _lanHost) = (null, null, null);
+        if (Stage != Stage.Idle)
+            BecomeIdle("The connection was closed.");
+        Cancelled = false;
+        await EndVisitAsync();
+        await (net?.StopAsync() ?? Task.CompletedTask);
+        await (home?.StopAsync() ?? Task.CompletedTask);
+        if (host is not null)
+            await host.DisposeAsync();
     }
+
+    /// <summary>A mistake in the app itself.</summary>
+    private Task ShowMistakeAsync(Exception e) => _onUi(() => Notice = $"Unexpected error: {e.Message}");
 
     /// <summary>Events arrive one at a time. Decryption happens here, before the UI thread is used.</summary>
-    private async Task ReceiveAsync(ClientEvent e)
+    private async Task ReceiveAsync(Line line, ClientEvent e)
     {
         if (e is not Received { Message: Data data })
         {
-            await _onUi(() => Handle(e));
+            await _onUi(() => Handle(line, e));
             return;
         }
 
-        if (_route is { } route && data.Session == _session)
+        if (_route is { } route && line == _line && data.Session == _session)
             await route.ReceiveRelayedAsync(data.Bytes);
     }
 
@@ -864,7 +876,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             Devices.Save(device with { IsMine = true, Secret = _devices.Secrets.Protect(secret) });
         }
 
-        _path = Settings.ConnectsDirectly ? new DirectPath(secure, _route!, _devices.OpenNetwork(_server!), IsHost) : null;
+        _path = Settings.ConnectsDirectly ? new DirectPath(secure, _route!, _devices.OpenNetwork(_line!.Server), IsHost) : null;
         _path?.Start();
     }
 
@@ -945,22 +957,46 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         Changed(nameof(HasNoWrongTries));
     }
 
-    private void Handle(ClientEvent e)
+    private void Handle(Line line, ClientEvent e)
     {
+        if (e is LinkChanged link)
+        {
+            Follow(line, link);
+            return;
+        }
+
+        if (line != _net && line != _home && line != _visit)
+            return; // it was just closed
+        if (e is Received { Message: Incoming asked } && !CanTake(line))
+        {
+            _ = line.SendAsync(new Answer(asked.Session, AnswerKind.Busy));
+            return;
+        }
+
+        if (line == _net && Cancelled && e is Received { Message: ConnectPending or ConnectFailed } answer)
+        {
+            Cancelled = false;
+            if (answer.Message is ConnectPending late)
+                _ = line.SendAsync(new EndSession(late.Session));
+            return;
+        }
+
+        if (e is Received { Message: Incoming })
+            _line = line;
+        else if (line != _line)
+        {
+            // The user of this PC decides, not the server: no session without Accept or Connect.
+            if (e is Received { Message: SessionStarted unwanted })
+                _ = line.SendAsync(new EndSession(unwanted.Session));
+            return;
+        }
+
         switch (e)
         {
-            case LinkChanged link:
-                SetLink(link);
-                break;
-            case Received { Message: ConnectPending pending } when Cancelled:
-                Cancelled = false;
-                _ = SendAsync(new EndSession(pending.Session));
-                break;
             case Received { Message: ConnectPending pending }:
                 _session = pending.Session;
                 break;
             case Received { Message: ConnectFailed failed }:
-                Cancelled = false;
                 if (Stage != Stage.Calling)
                     break;
                 BecomeIdle(Explain(failed));
@@ -969,14 +1005,11 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 AnswerUnattended(incoming);
                 break;
             case Received { Message: Incoming incoming } when _devices.NeedsAccessPassword:
-                _ = SendAsync(new Answer(incoming.Session, false));
+                Refuse(incoming);
                 break;
             case Received { Message: Incoming incoming } when _guard.IsBlocked:
                 Notice = $"Refused a request from {incoming.Controller}: requests are blocked after {PasswordGuard.MaxTries} wrong passwords. Make a new password to allow them now.";
-                _ = SendAsync(new Answer(incoming.Session, false));
-                break;
-            case Received { Message: Incoming incoming } when Stage is not (Stage.Idle or Stage.Calling):
-                _ = SendAsync(new Answer(incoming.Session, false)); // a proper server does not ask now
+                Refuse(incoming);
                 break;
             case Received { Message: Incoming incoming }:
                 _session = incoming.Session;
@@ -1007,9 +1040,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>Only the access password decides. Without a guard this PC does not have one.</summary>
     private void AnswerUnattended(Incoming incoming)
     {
-        if (Stage != Stage.Idle || _ownAccess.Guard is not { IsBlocked: false })
+        if (_ownAccess.Guard is not { IsBlocked: false })
         {
-            _ = SendAsync(new Answer(incoming.Session, false));
+            Refuse(incoming);
             return;
         }
 
@@ -1022,7 +1055,17 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         AllowAll(incoming.Mode.Limit());
         Notice = $"{PeerId} is typing the access password of this PC.";
         Stage = Stage.Unattended;
-        _ = SendAsync(new Answer(incoming.Session, true));
+        _ = SendAsync(new Answer(incoming.Session, AnswerKind.Yes));
+    }
+
+    /// <summary>One session at a time, over whichever line it comes.</summary>
+    private bool CanTake(Line line) => Stage == Stage.Idle || Stage == Stage.Calling && _session == 0 && line == _line; // then our call was too late
+
+    private void Refuse(Incoming incoming)
+    {
+        _ = SendAsync(new Answer(incoming.Session, AnswerKind.No));
+        if (Stage == Stage.Idle)
+            _line = null;
     }
 
     private void AllowAll(Permissions limit)
@@ -1072,9 +1115,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         // Both sides use what they know themselves, so a lie of the server makes the check fail.
         IsHost = Stage is Stage.Asked or Stage.Unattended;
         Page = Page.Home;
-        var session = _session;
+        var (session, line) = (_session, _line!);
         SecureSession? secure = null;
-        var route = new SessionRoute(bytes => _client!.SendAsync(new Data(session, bytes)), bytes => ReceiveAsync(secure!, bytes));
+        var route = new SessionRoute(bytes => line.SendAsync(new Data(session, bytes)), bytes => ReceiveAsync(secure!, bytes));
         secure = IsHost
             ? SecureSession.ForHost(new SessionContext(session, _sessionMode, Controller: _peer, Host: _me, _access), _access == Access.Password ? _ownAccess.Guard! : _guard, route.SendAsync)
             : SecureSession.ForController(new SessionContext(session, _sessionMode, Controller: _me, Host: _peer, _access), route.SendAsync);
@@ -1099,29 +1142,57 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         });
     }
 
-    private void SetLink(LinkChanged link)
+    private void Follow(Line line, LinkChanged link)
     {
-        if (link.State != LinkState.Online && Stage != Stage.Idle)
-            BecomeIdle("The connection to the server was lost.");
-
+        if (line == _home && link.State == LinkState.Online)
+            _lanHost?.Announce();
+        if (line == _visit && link.State is LinkState.Online or LinkState.Stopped)
+            _visiting?.TrySetResult(link.State == LinkState.Online);
+        if (link.State != LinkState.Online && line == _line && Stage != Stage.Idle)
+            BecomeIdle(line == _net ? "The connection to the server was lost." : $"The connection to {PeerId} was lost.");
+        if (line != _net)
+            return;
         if (link.State != LinkState.Online)
             Cancelled = false;
-        _link = link;
-        if (link.Id is { } id)
-        {
-            _me = id;
-            MyId = id.ToString();
-            if (!_ownAccess.Follow(id))
-                Notice = "This PC has a new ID, so its access password was turned off. Set it again in the settings.";
-            Settings.ShowAccess();
-        }
+        if (link.Problem == LinkProblem.IdTaken)
+            TakeNextId();
         else
+            SetLink(link);
+    }
+
+    private void SetLink(LinkChanged link)
+    {
+        _link = link;
+        IsInNetwork = LanFinder.HasBroadcast;
+        if (link.State != LinkState.Online)
             PartnerStatus = "";
-        Changed(nameof(IsOnline));
-        Changed(nameof(IsStopped));
-        Changed(nameof(LinkText));
-        if (IsOnline)
+        foreach (var name in (string[])[nameof(IsOnline), nameof(IsStopped), nameof(IsReady), nameof(LinkText), nameof(LinkHint), nameof(ServerText)])
+            Changed(name);
+        if (link.State is LinkState.Online or LinkState.Stopped)
             _ = CheckPartnerAsync();
+    }
+
+    /// <summary>Another PC had this ID first. That is rare, and all devices keep their old ID of this PC.</summary>
+    private void TakeNextId()
+    {
+        try
+        {
+            _settings.Change(s => s with { IdChoice = (s.IdChoice + 1) % DeviceId.Choices });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Notice = $"Another PC has the ID of this PC, and a new one could not be saved: {e.Message}";
+            SetLink(new LinkChanged(LinkState.Stopped, Problem: LinkProblem.LoginFailed));
+            return;
+        }
+
+        _ = RestartWithNewIdAsync();
+
+        async Task RestartWithNewIdAsync()
+        {
+            await RestartAsync();
+            Notice = "Another PC already uses the old ID of this PC, so it has a new one.";
+        }
     }
 
     private void AddLine(ChatLine line)
