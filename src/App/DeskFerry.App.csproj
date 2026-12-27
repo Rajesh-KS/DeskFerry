@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>DeskFerry</AssemblyName>
+    <RootNamespace>DeskFerry.App</RootNamespace>
+    <StartupObject>DeskFerry.App.Program</StartupObject>
+    <ApplicationIcon>DeskFerry.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Core\DeskFerry.Core.csproj" />
+    <ProjectReference Include="..\Windows\DeskFerry.Windows.csproj" />
+    <EmbeddedResource Include="..\..\THIRD-PARTY-NOTICES.txt" LogicalName="THIRD-PARTY-NOTICES.txt" />
+  </ItemGroup>
+</Project>
