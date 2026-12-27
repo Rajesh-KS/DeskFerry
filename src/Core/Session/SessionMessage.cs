@@ -97,6 +97,10 @@ public abstract record SessionMessage
             FolderListing.Kind => FolderListing.Read(ref r),
             GetFile.Kind => new GetFile(r.U32(), r.Text(FileOffer.MaxPath)),
             GetFileRefused.Kind => new GetFileRefused(r.U32()),
+            Voice.Kind => new Voice(r.Rest()),
+            MicState.Kind => new MicState(r.YesNo()),
+            WantSound.Kind => new WantSound(r.YesNo()),
+            PcSound.Kind => new PcSound(r.Rest()),
             _ => null,
         };
         if (message is not null)

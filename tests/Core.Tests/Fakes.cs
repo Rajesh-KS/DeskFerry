@@ -95,6 +95,38 @@ internal sealed class FakeVideo : IVideoCodec
     }
 }
 
+/// <summary>Sound devices that a test plays by hand.</summary>
+internal sealed class FakeSound : ISoundDevices
+{
+    public Action<short[]>? Microphone { get; private set; }
+    public Action<short[]>? System { get; private set; }
+    public Action<string>? MicrophoneProblem { get; private set; }
+    public ConcurrentDictionary<int, SoundFiller> Speakers { get; } = [];
+
+    public IDisposable OpenMicrophone(Action<short[]> heard, Action<string> problem)
+    {
+        (Microphone, MicrophoneProblem) = (heard, problem);
+        return new Stream(() => Microphone = null);
+    }
+
+    public IDisposable OpenSystemSound(Action<short[]> heard, Action<string> problem)
+    {
+        System = heard;
+        return new Stream(() => System = null);
+    }
+
+    public IDisposable OpenSpeaker(int channels, SoundFiller fill, Action<string> problem)
+    {
+        Speakers[channels] = fill;
+        return new Stream(() => Speakers.TryRemove(channels, out _));
+    }
+
+    private sealed class Stream(Action close) : IDisposable
+    {
+        public void Dispose() => close();
+    }
+}
+
 internal sealed class FakeInput : IInput
 {
     public List<SessionMessage> Done { get; } = [];

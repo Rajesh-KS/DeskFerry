@@ -60,7 +60,7 @@ public class ScreenTests
         await mine.Model.ConnectAsync();
         await other.Until(m => m.Stage == Stage.Asked);
         await mine.Expect("3-calling", [$"Waiting for {other.Model.MyId}…  Cancel"], ["Connect"]);
-        await other.Expect("4-asked", ["Connection request", mine.Model.MyId, "TEST-PC", "First time", "Mouse + keyboard", "Clipboard", "Files (asks each time)", "Look into folders", "Chat", "Accept", "Decline"], [],
+        await other.Expect("4-asked", ["Connection request", mine.Model.MyId, "TEST-PC", "First time", "Mouse + keyboard", "Clipboard", "Files (asks each time)", "Look into folders", "Chat", "Talk (your mic starts off)", "Sound of this PC", "Accept", "Decline"], [],
             other.Window.Request);
 
         await other.Model.AcceptAsync();
@@ -88,7 +88,7 @@ public class ScreenTests
         var pixels = new byte[shown.PixelWidth * shown.PixelHeight * 4];
         shown.CopyPixels(pixels, shown.PixelWidth * 4, 0);
         Assert.True(pixels.Distinct().Count() > 20, "the picture is empty");
-        await mine.Expect("7-remote-screen", ["End-to-end encrypted", other.Model.MyId, "Real size", "Auto", "Full screen", "Disconnect"],
+        await mine.Expect("7-remote-screen", ["End-to-end encrypted", "Mic", other.Model.MyId, "Real size", "Auto", "Full screen", "Disconnect"],
             ["Ready to connect", "This PC", "Copy ID"]);
 
         // Something that moves arrives as video, and as a sharp image when it stops.
@@ -111,7 +111,7 @@ public class ScreenTests
         film.Close();
 
         // The host sees who is connected, and can chat.
-        await other.Expect("8-host-sign", [$"{mine.Model.MyId} can see and control this PC", "Stop control", "Disconnect"], [], other.Window.Sign);
+        await other.Expect("8-host-sign", [$"{mine.Model.MyId} can see and control this PC", "Stop control", "Mic", "Disconnect"], [], other.Window.Sign);
         other.Model.Draft = "नमस्ते, message mil gaya";
         await other.Model.SendAsync();
         for (var i = 1; i <= 40; i++)
@@ -216,7 +216,7 @@ public class ScreenTests
     private static OpenApp Open(string folder)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard()), a => dispatcher.InvokeAsync(a).Task);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound()), a => dispatcher.InvokeAsync(a).Task);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,

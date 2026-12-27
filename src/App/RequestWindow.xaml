@@ -69,6 +69,20 @@
                     <TextBlock Text="Chat" Margin="9,0,0,0" />
                 </StackPanel>
             </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowVoice}"
+                      Visibility="{Binding WantsVoice, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Talk (your mic starts off)">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource MicIcon}" />
+                    <TextBlock Text="Talk (your mic starts off)" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowSound}"
+                      Visibility="{Binding WantsScreen, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Sound of this PC">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource SoundIcon}" />
+                    <TextBlock Text="Sound of this PC" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
         </WrapPanel>
 
         <Border Background="#1E1A10" BorderBrush="#8A6A1F" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,16,0,0">

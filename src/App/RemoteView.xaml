@@ -19,62 +19,79 @@
                     <TextBlock Text="{Binding PeerId}" FontFamily="{StaticResource Display}" FontSize="16" FontWeight="Bold" />
                     <TextBlock Text="End-to-end encrypted" FontSize="11" Foreground="#6EE7B7" />
                 </StackPanel>
-                <Button Command="{Binding Remote.NextMonitorCommand}" Style="{StaticResource Tool}" ToolTip="Show the next screen"
-                        Visibility="{Binding Remote.HasSeveralMonitors, Converter={StaticResource ShowIf}}">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Style="{StaticResource Icon}" Data="{StaticResource DevicesIcon}" />
-                        <TextBlock Text="{Binding Remote.MonitorText}" Margin="8,0,0,0" />
-                    </StackPanel>
-                </Button>
-                <Button Command="{Binding Remote.FitCommand}" Style="{StaticResource Tool}">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Style="{StaticResource Icon}" Data="{StaticResource FitIcon}" />
-                        <TextBlock Margin="8,0,0,0">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Text" Value="Fit screen" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Remote.IsFit}" Value="True">
-                                            <Setter Property="Text" Value="Real size" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </StackPanel>
-                </Button>
-                <StackPanel Orientation="Horizontal" Margin="4,0,12,0">
-                    <TextBlock Text="Quality" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
-                    <RadioButton Content="Auto" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" IsChecked="{Binding Remote.IsAuto}" />
-                    <RadioButton Content="Fast" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" Margin="4,0" IsChecked="{Binding Remote.IsFast}" />
-                    <RadioButton Content="Sharp" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" IsChecked="{Binding Remote.IsSharp}" />
-                </StackPanel>
-                <Button Click="ToggleChat" Style="{StaticResource Tool}" Visibility="{Binding Remote.CanChat, Converter={StaticResource ShowIf}}">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Style="{StaticResource Icon}" Data="{StaticResource ChatIcon}" />
-                        <TextBlock x:Name="ChatText" Text="Chat" Margin="8,0,0,0" />
-                    </StackPanel>
-                </Button>
-                <Button Click="ToggleFiles" Style="{StaticResource Tool}" Visibility="{Binding CanSendFiles, Converter={StaticResource ShowIf}}">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Style="{StaticResource Icon}" Data="{StaticResource FilesIcon}" />
-                        <TextBlock Text="Files" Margin="8,0,0,0" />
-                    </StackPanel>
-                </Button>
-                <Button x:Name="FullScreenButton" Click="ToggleFullScreen" Style="{StaticResource Tool}">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Style="{StaticResource Icon}" Data="{StaticResource FullIcon}" />
-                        <TextBlock x:Name="FullScreenText" Text="Full screen" Margin="8,0,0,0" />
-                    </StackPanel>
-                </Button>
                 <Button DockPanel.Dock="Right" Content="Disconnect" Command="{Binding DisconnectCommand}" Style="{StaticResource Danger}"
                         Height="36" Padding="14,0" Focusable="False" />
+                <WrapPanel>
+                    <Button Command="{Binding Remote.NextMonitorCommand}" Style="{StaticResource Tool}" ToolTip="Show the next screen"
+                            Visibility="{Binding Remote.HasSeveralMonitors, Converter={StaticResource ShowIf}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource DevicesIcon}" />
+                            <TextBlock Text="{Binding Remote.MonitorText}" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Command="{Binding Remote.FitCommand}" Style="{StaticResource Tool}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource FitIcon}" />
+                            <TextBlock Margin="8,0,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="Fit screen" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Remote.IsFit}" Value="True">
+                                                <Setter Property="Text" Value="Real size" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </StackPanel>
+                    </Button>
+                    <StackPanel Orientation="Horizontal" Margin="4,0,12,0">
+                        <TextBlock Text="Quality" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <RadioButton Content="Auto" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" IsChecked="{Binding Remote.IsAuto}" />
+                        <RadioButton Content="Fast" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" Margin="4,0" IsChecked="{Binding Remote.IsFast}" />
+                        <RadioButton Content="Sharp" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" IsChecked="{Binding Remote.IsSharp}" />
+                    </StackPanel>
+                    <CheckBox Style="{StaticResource ToolSwitch}" IsChecked="{Binding IsMicrophoneOn}" Visibility="{Binding CanTalk, Converter={StaticResource ShowIf}}"
+                              ToolTip="They hear you while this is on. If someone hears an echo, use headphones." AutomationProperties.Name="Microphone">
+                        <StackPanel Orientation="Horizontal" Margin="4,0">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource MicIcon}" />
+                            <TextBlock Text="Mic" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </CheckBox>
+                    <CheckBox Style="{StaticResource ToolSwitch}" IsChecked="{Binding IsSoundOn}" Visibility="{Binding CanListen, Converter={StaticResource ShowIf}}"
+                              ToolTip="Hear what the other PC plays" AutomationProperties.Name="Sound of the other PC">
+                        <StackPanel Orientation="Horizontal" Margin="4,0">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource SoundIcon}" />
+                            <TextBlock Text="Sound" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </CheckBox>
+                    <Button Click="ToggleChat" Style="{StaticResource Tool}" Visibility="{Binding Remote.CanChat, Converter={StaticResource ShowIf}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource ChatIcon}" />
+                            <TextBlock x:Name="ChatText" Text="Chat" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Click="ToggleFiles" Style="{StaticResource Tool}" Visibility="{Binding CanSendFiles, Converter={StaticResource ShowIf}}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource FilesIcon}" />
+                            <TextBlock Text="Files" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="FullScreenButton" Click="ToggleFullScreen" Style="{StaticResource Tool}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource FullIcon}" />
+                            <TextBlock x:Name="FullScreenText" Text="Full screen" Margin="8,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                </WrapPanel>
             </DockPanel>
         </Border>
 
         <Border DockPanel.Dock="Bottom" Background="{StaticResource SideBar}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,5">
             <DockPanel LastChildFill="False">
                 <TextBlock Text="{Binding Remote.Status}" FontSize="12" Foreground="{StaticResource Muted}" />
+                <TextBlock Text="{Binding SoundText}" FontSize="12" Foreground="#FCD34D" Margin="20,0,0,0" />
                 <TextBlock x:Name="KeyboardText" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Muted}" />
             </DockPanel>
         </Border>

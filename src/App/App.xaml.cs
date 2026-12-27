@@ -42,7 +42,7 @@ public partial class App : Application
 
         var devices = new AppDevices(Environment.MachineName,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DeskFerry"),
-            () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new WindowsInput(), new WindowsClipboard());
+            () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new WindowsInput(), new WindowsClipboard(), new WindowsSound());
         var model = new MainViewModel(key, settings, devices, action => Dispatcher.InvokeAsync(action).Task);
         new MainWindow(model).Show();
         await model.StartAsync();

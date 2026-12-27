@@ -125,6 +125,10 @@ The first decrypted byte is the kind. Unknown kinds are ignored; a broken messag
 | 51 | FolderListing | host | `u32` request, `u8` status, `u8` last part, entries |
 | 52 | GetFile | controller | `u32` request, path |
 | 53 | GetFileRefused | host | `u32` request |
+| 60 | Voice | both | one Opus packet, one channel |
+| 61 | MicState | both | `u8` on; only information for the other side |
+| 62 | WantSound | controller | `u8` on: it wants to hear the host PC |
+| 63 | PcSound | host | one Opus packet, two channels |
 
 Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 system sound,
 128 browse folders. The host enforces them; what the controller asks for does not matter.
@@ -152,6 +156,10 @@ compares size and hash, and only then gives the file its name. It cleans the nam
 **Folders.** Only with the permission 128. A name is a `u16` length and UTF-8; an entry is `u8` folder,
 `i64` size, `i64` seconds since 1970, and the name. Status: 1 fine, 2 not allowed, 3 not found. Only paths
 like `C:\Folder` are accepted, never network paths.
+
+**Sound.** Opus with 48,000 samples a second, 20 ms in each packet. Silence is not sent. A microphone is
+turned on only by the user of that PC. The host sends what it plays only with the permission 64, after
+`WantSound`, and not while the voice of the controller plays, because that would come back.
 
 ## Messages
 

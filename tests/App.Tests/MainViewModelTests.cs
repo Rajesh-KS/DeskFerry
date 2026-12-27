@@ -43,8 +43,9 @@ public class MainViewModelTests : IAsyncLifetime
         public FakeScreen Screen { get; } = new();
         public FakeInput Input { get; } = new();
         public FakeClipboard Clipboard { get; } = new();
+        public FakeSound Sound { get; } = new();
 
-        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard), action =>
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound), action =>
         {
             lock (_ui)
                 action();
@@ -459,6 +460,50 @@ public class MainViewModelTests : IAsyncLifetime
         host.Clipboard.Copy("later");
         await Task.Delay(300);
         Assert.Equal("from host", controller.Clipboard.Text);
+    }
+
+    [Fact]
+    public async Task Each_user_turns_on_only_his_own_microphone()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.CanTalk && host.App.CanTalk, "the permission");
+        Assert.False(controller.App.IsMicrophoneOn || host.App.IsMicrophoneOn);
+        controller.App.IsMicrophoneOn = true;
+        await host.Until(a => a.SoundText == "Their microphone is on", "the information");
+        Assert.True(controller.App.IsMicrophoneOn);
+        Assert.Null(host.Sound.Microphone);
+        host.App.IsMicrophoneOn = true;
+        Assert.NotNull(host.Sound.Microphone);
+
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        Assert.Null(controller.Sound.Microphone);
+        Assert.Null(host.Sound.Microphone);
+        Assert.False(host.App.IsMicrophoneOn);
+    }
+
+    [Fact]
+    public async Task The_sound_of_a_pc_is_shared_only_if_its_user_allows_it()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.CanTalk, "the permissions");
+        Assert.False(controller.App.CanListen); // off unless the host turns it on
+        controller.App.IsSoundOn = true;
+        await Task.Delay(200);
+        Assert.Null(host.Sound.System);
+        Assert.False(controller.App.IsSoundOn);
+    }
+
+    [Fact]
+    public async Task With_permission_the_controller_can_listen_to_the_host()
+    {
+        var (controller, host) = await InSession(choose: a => a.AllowSound = true);
+        await controller.Until(a => a.CanListen, "the permission");
+        Assert.Null(host.Sound.System); // only when he asks
+        controller.App.IsSoundOn = true;
+        await host.Until(a => a.SoundText == "They hear the sound of this PC", "the information");
+        Assert.NotNull(host.Sound.System);
+        Assert.False(host.App.CanListen);
     }
 
     [Fact]

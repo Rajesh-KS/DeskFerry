@@ -63,6 +63,27 @@ public interface IVideoDecoder : IDisposable
     byte[] Decode(byte[] frame);
 }
 
+/// <summary>
+/// Sound with 48,000 samples a second in pieces of 20 ms. Devices can come and go; the streams follow
+/// the standard device of the system until they are disposed.
+/// </summary>
+public interface ISoundDevices
+{
+    /// <param name="heard">Gets 960 samples each time, on a thread of the device.</param>
+    /// <param name="problem">Gets a text for the user, or an empty one when it works again.</param>
+    IDisposable OpenMicrophone(Action<short[]> heard, Action<string> problem);
+
+    /// <summary>What this PC plays. Nothing comes while it is silent.</summary>
+    /// <param name="heard">Gets 960 pairs of samples each time: left, right.</param>
+    IDisposable OpenSystemSound(Action<short[]> heard, Action<string> problem);
+
+    /// <param name="channels">1 for a voice, 2 for the sound of a PC.</param>
+    /// <param name="fill">Called for the next samples, on a thread of the device.</param>
+    IDisposable OpenSpeaker(int channels, SoundFiller fill, Action<string> problem);
+}
+
+public delegate void SoundFiller(Span<short> samples);
+
 public interface IInput
 {
     /// <param name="input">MouseMove, MouseButton, MouseWheel or Key.</param>

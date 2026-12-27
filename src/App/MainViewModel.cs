@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using DeskFerry.Core;
 using DeskFerry.Core.Client;
+using DeskFerry.Core.Audio;
 using DeskFerry.Core.Files;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
@@ -58,6 +59,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private volatile RemoteViewModel? _remote;
     private volatile FileTransfers? _files;
     private volatile ClipboardShare? _clipboard;
+    private volatile SessionSound? _sound;
     private DateTimeOffset _openedAt;
     private SessionMode _sessionMode;
     private DeviceId _me;
@@ -209,6 +211,13 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>Lets them look through all folders. Copying a file still needs a yes each time.</summary>
     public bool AllowBrowse { get => field; set => Set(ref field, value); }
     public bool AllowChat { get => field; set => Set(ref field, value); }
+    public bool WantsVoice { get => field; private set => Set(ref field, value); }
+
+    /// <summary>To talk with each other. The microphone of this PC stays off until its user turns it on.</summary>
+    public bool AllowVoice { get => field; set => Set(ref field, value); }
+
+    /// <summary>They can listen to everything that this PC plays.</summary>
+    public bool AllowSound { get => field; set => Set(ref field, value); }
 
     // Session
 
@@ -233,6 +242,21 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public bool CanChat => Has(Permissions.Chat);
     public bool CanSendFiles => Has(Permissions.Files);
     public bool CanBrowse => !IsHost && Has(Permissions.Browse);
+
+    public bool CanTalk => Has(Permissions.Voice);
+    public bool CanListen => !IsHost && Has(Permissions.SystemSound);
+
+    public bool IsMicrophoneOn { get => _sound?.IsMicrophoneOn == true; set => _ = _sound?.SetMicrophoneAsync(value); }
+
+    /// <summary>On the controller: play the sound of the other PC here.</summary>
+    public bool IsSoundOn { get => !IsHost && _sound?.IsSoundOn == true; set => _ = _sound?.SetSoundAsync(value); }
+
+    /// <summary>Who can be heard, or what is wrong with the devices. Can be empty.</summary>
+    public string SoundText => _sound is not { } sound ? ""
+        : sound.Problem.Length > 0 ? sound.Problem
+        : sound.IsTheirMicrophoneOn ? "Their microphone is on"
+        : IsHost && sound.IsSoundOn ? "They hear the sound of this PC"
+        : "";
 
     /// <summary>While a session is open.</summary>
     public FilesViewModel? Files { get => field; private set => Set(ref field, value); }
@@ -420,6 +444,16 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         Changed(nameof(CanChat));
         Changed(nameof(CanSendFiles));
         Changed(nameof(CanBrowse));
+        Changed(nameof(CanTalk));
+        Changed(nameof(CanListen));
+        ShowSound();
+    }
+
+    private void ShowSound()
+    {
+        Changed(nameof(IsMicrophoneOn));
+        Changed(nameof(IsSoundOn));
+        Changed(nameof(SoundText));
     }
 
     public async ValueTask DisposeAsync()
@@ -452,10 +486,12 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         if (_files is { } files)
             _ = files.DisposeAsync().AsTask(); // removes half files
         _clipboard?.Dispose();
+        _sound?.Dispose(); // the microphone is off from here on
         _host = null;
         _remote = null;
         _files = null;
         _clipboard = null;
+        _sound = null;
         Remote?.Dispose();
         Remote = null;
         Files = null;
@@ -564,6 +600,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         else if (message is FileOffer or FileAnswer or FilePart or FileEnd or FileResult or FileCancel or FileProgress
                  or ListFolder or FolderListing or GetFile or GetFileRefused)
             await (_files?.HandleAsync(message) ?? Task.CompletedTask);
+        else if (message is Voice or MicState or WantSound or PcSound)
+            _sound?.Handle(message);
         else if (message is not null)
             await (_host?.HandleAsync(message) ?? _remote?.HandleAsync(message) ?? Task.CompletedTask);
     }
@@ -582,6 +620,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         _files = files;
         Files = new FilesViewModel(files, _onUi);
         _clipboard = new ClipboardShare(_devices.Clipboard, SendAsync, () => Has(Permissions.Clipboard));
+        var sound = new SessionSound(_devices.Sound, SendAsync, () => _host?.Allowed ?? _remote?.Allowed ?? Permissions.None, IsHost);
+        sound.Changed += () => _ = _onUi(ShowSound);
+        _sound = sound;
         if (IsHost)
         {
             var allowed = Permissions.Screen
@@ -589,7 +630,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 | (AllowClipboard ? Permissions.Clipboard : 0)
                 | (AllowFiles ? Permissions.Files : 0)
                 | (AllowFiles && AllowBrowse ? Permissions.Browse : 0)
-                | (AllowChat ? Permissions.Chat : 0);
+                | (AllowChat ? Permissions.Chat : 0)
+                | (AllowVoice ? Permissions.Voice : 0)
+                | (AllowSound ? Permissions.SystemSound : 0);
             var host = new HostSide(_sessionMode, allowed, _devices.OpenScreen, _devices.Images, _devices.Video, _devices.Input, SendAsync);
             _host = host;
             _ = host.StartAsync();
@@ -598,7 +641,11 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         else
         {
             var remote = new RemoteViewModel(_devices.Images, _devices.Video, _sessionMode, SendAsync, _onUi);
-            remote.PropertyChanged += (_, _) => ShowPermissions();
+            remote.PropertyChanged += (_, _) =>
+            {
+                ShowPermissions();
+                _ = sound.CheckAsync();
+            };
             _remote = remote;
             Remote = remote;
             _ = TickAsync(secure, remote);
@@ -729,6 +776,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         AllowFiles = WantsFiles;
         AllowBrowse = false;
         AllowChat = true;
+        WantsVoice = limit.HasFlag(Permissions.Voice);
+        AllowVoice = WantsVoice;
+        AllowSound = false;
         AskedText = incoming.Mode switch
         {
             SessionMode.RemoteControl => "Someone wants to see and control this PC.",

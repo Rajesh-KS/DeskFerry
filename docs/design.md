@@ -36,7 +36,7 @@ The protocol has not been audited by an expert. See [SECURITY.md](../SECURITY.md
 
 ## Phases
 
-Current phase: 6.
+Current phase: 7.
 
 | Phase | What |
 | --- | --- |

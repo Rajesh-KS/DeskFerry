@@ -522,9 +522,17 @@
                         <DockPanel>
                             <DockPanel DockPanel.Dock="Top">
                                 <Button DockPanel.Dock="Right" Content="Disconnect" Command="{Binding DisconnectCommand}" Style="{StaticResource Danger}" />
+                                <CheckBox DockPanel.Dock="Right" Height="44" Margin="0,0,10,0" Style="{StaticResource ToolSwitch}" IsChecked="{Binding IsMicrophoneOn}" Visibility="{Binding CanTalk, Converter={StaticResource ShowIf}}"
+                                          ToolTip="They hear you while this is on. If someone hears an echo, use headphones." AutomationProperties.Name="Microphone">
+                                    <StackPanel Orientation="Horizontal" Margin="4,0">
+                                        <Path Style="{StaticResource Icon}" Data="{StaticResource MicIcon}" />
+                                        <TextBlock Text="Mic" Margin="8,0,0,0" />
+                                    </StackPanel>
+                                </CheckBox>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource Heading}" Text="{Binding PeerId, StringFormat='{}{0} is connected'}" />
                                     <TextBlock Style="{StaticResource Small}" Text="Only these two PCs can read what you send." />
+                                    <TextBlock Style="{StaticResource Small}" Foreground="#FCD34D" Text="{Binding SoundText}" TextWrapping="Wrap" />
                                 </StackPanel>
                             </DockPanel>
                             <UniformGrid Rows="1" Margin="-10,16,-10,0">

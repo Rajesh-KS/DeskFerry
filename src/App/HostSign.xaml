@@ -29,6 +29,13 @@
                     </Style>
                 </Button.Style>
             </Button>
+            <CheckBox Style="{StaticResource ToolSwitch}" IsChecked="{Binding IsMicrophoneOn}" Visibility="{Binding CanTalk, Converter={StaticResource ShowIf}}"
+                      ToolTip="They hear you while this is on. If someone hears an echo, use headphones." AutomationProperties.Name="Microphone">
+                <StackPanel Orientation="Horizontal" Margin="4,0">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource MicIcon}" />
+                    <TextBlock Text="Mic" Margin="8,0,0,0" />
+                </StackPanel>
+            </CheckBox>
             <Button Content="Disconnect" Command="{Binding DisconnectCommand}" Style="{StaticResource Danger}" Height="36" Padding="14,0" />
         </StackPanel>
     </Border>

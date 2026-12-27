@@ -3,7 +3,9 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <!-- J-PAKE only (MIT license). Everything else comes from .NET. -->
+    <!-- J-PAKE only (MIT license). All other cryptography comes from .NET. -->
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <!-- Opus, the audio codec (BSD license) -->
+    <PackageReference Include="Concentus" Version="2.2.2" />
   </ItemGroup>
 </Project>
