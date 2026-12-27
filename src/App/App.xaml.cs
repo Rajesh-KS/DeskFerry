@@ -15,10 +15,28 @@ public partial class App : Application
     private EventWaitHandle? _showAgain;
     private TrayIcon? _tray;
 
+    internal Job Job { get; init; }
+
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         ShutdownMode = ShutdownMode.OnExplicitShutdown; // it can go on without a window
+        if (Job == Job.LockedHost)
+        {
+            await LockedHost.RunAsync(Dispatcher);
+            return;
+        }
+
+        // The folder of this PC, not the roaming one: the key must not travel to other PCs.
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFerry");
+        if (Job == Job.Setup)
+        {
+            var setup = new SetupWindow(e.Args.SkipWhile(a => a != Program.SetupArgument).Skip(1).FirstOrDefault());
+            setup.Closed += (_, _) => Shutdown();
+            setup.Show();
+            return;
+        }
+
         _onlyOne = new Mutex(initiallyOwned: true, @"Local\DeskFerry", out var first);
         _showAgain = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\DeskFerry.Show");
         if (!first)
@@ -28,8 +46,6 @@ public partial class App : Application
             return;
         }
 
-        // The folder of this PC, not the roaming one: the key must not travel to other PCs.
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskFerry");
         DeviceKey key;
         AppSettings settings;
         try

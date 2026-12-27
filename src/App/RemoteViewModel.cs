@@ -17,6 +17,7 @@ public sealed class RemoteViewModel : Observable, IDisposable
         Send = send;
         _side = new ControllerSide(images, video, send) { ShowFrame = frame => onUi(() => FrameArrived?.Invoke(frame)) };
         _side.Changed += () => _ = onUi(Refresh);
+        CtrlAltDelCommand = new Command(() => send(new CtrlAltDel()).AsTask());
         NextMonitorCommand = new Command(NextMonitorAsync, () => _side.Monitors.Length > 1);
         FitCommand = new Command(() =>
         {
@@ -33,12 +34,14 @@ public sealed class RemoteViewModel : Observable, IDisposable
     /// <summary>On the UI thread.</summary>
     public event Action<FrameUpdate>? FrameArrived;
 
+    public Command CtrlAltDelCommand { get; }
     public Command NextMonitorCommand { get; }
     public Command FitCommand { get; }
 
     public Permissions Allowed => _side.Allowed;
     public bool CanSee => _side.Allowed.HasFlag(Permissions.Screen);
     public bool CanControl => _side.Allowed.HasFlag(Permissions.Control);
+    public bool CanCtrlAltDel => _side.Allowed.HasFlag(Permissions.CtrlAltDel);
     public bool CanChat => _side.Allowed.HasFlag(Permissions.Chat);
     public bool HasSeveralMonitors => _side.Monitors.Length > 1;
     public byte Monitor { get; private set; }

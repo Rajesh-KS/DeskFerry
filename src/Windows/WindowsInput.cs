@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using DeskFerry.Core.Session;
 using static DeskFerry.Windows.Native;
@@ -10,7 +11,11 @@ namespace DeskFerry.Windows;
 /// Only for tests. Otherwise clicks and keys never reach the windows of DeskFerry itself: a question
 /// like "Allow this file?" is for the person at this PC, not for the one who controls it.
 /// </param>
-public sealed class WindowsInput(bool reachesOwnWindows = false) : IInput
+/// <param name="followsDesktop">
+/// Also on the lock screen and in security prompts. Only a program of the system may do that. Then all
+/// input goes through one thread, because a thread has to change to the other desktop.
+/// </param>
+public sealed class WindowsInput(bool reachesOwnWindows = false, bool followsDesktop = false) : IInput
 {
     /// <summary>Marks our own input, so that <see cref="KeyboardHook"/> never sends it on in a circle.</summary>
     internal const nint OwnInput = 0x44464552;
@@ -18,11 +23,51 @@ public sealed class WindowsInput(bool reachesOwnWindows = false) : IInput
     private const int Move = 0x0001, Absolute = 0x8000, WholeDesktop = 0x4000, Wheel = 0x0800, WheelSideways = 0x1000;
     private const int KeyExtended = 1, KeyUp = 2, KeyScanCode = 8;
 
+    private readonly BlockingCollection<Action>? _onDesktop = followsDesktop ? StartThread() : null;
     private readonly Lock _lock = new();
     private readonly HashSet<PointerButton> _buttons = [];
     private readonly HashSet<(int Scan, int Virtual, bool Extended)> _keys = [];
 
     public void Do(SessionMessage input, MonitorInfo? monitor)
+    {
+        if (_onDesktop is null)
+            DoHere(input, monitor);
+        else
+            _onDesktop.Add(() => DoHere(input, monitor));
+    }
+
+    public void ReleaseAll()
+    {
+        if (_onDesktop is null)
+            ReleaseHere();
+        else
+            _onDesktop.Add(ReleaseHere);
+    }
+
+    /// <summary>The service does it, because Windows allows it only to a service.</summary>
+    public void CtrlAltDel()
+    {
+        if (EventWaitHandle.TryOpenExisting(LockedAccess.CtrlAltDelEvent, out var service))
+            using (service)
+                service.Set();
+    }
+
+    private static BlockingCollection<Action> StartThread()
+    {
+        var work = new BlockingCollection<Action>();
+        new Thread(() =>
+        {
+            using var desktop = new InputDesktop();
+            foreach (var action in work.GetConsumingEnumerable())
+            {
+                desktop.Follow();
+                action();
+            }
+        }) { IsBackground = true, Name = "Input" }.Start();
+        return work;
+    }
+
+    private void DoHere(SessionMessage input, MonitorInfo? monitor)
     {
         lock (_lock)
         {
@@ -44,7 +89,7 @@ public sealed class WindowsInput(bool reachesOwnWindows = false) : IInput
         }
     }
 
-    public void ReleaseAll()
+    private void ReleaseHere()
     {
         lock (_lock)
         {

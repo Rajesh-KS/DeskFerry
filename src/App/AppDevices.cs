@@ -9,7 +9,14 @@ namespace DeskFerry.App;
 public sealed record AppDevices(
     string PcName, string ReceiveFolder, Func<IScreenSource> OpenScreen, IPictureCodec Images, IVideoCodec Video, IInput Input, IClipboard Clipboard,
     ISoundDevices Sound, Func<ServerAddress, IDirectNetwork> OpenNetwork,
-    ISecretStore Secrets, IStartup Startup);
+    ISecretStore Secrets, IStartup Startup)
+{
+    /// <summary>For the service: it never asks anybody, so only the access password opens it.</summary>
+    public bool NeedsAccessPassword { get; init; }
+
+    /// <summary>The most that this PC ever allows.</summary>
+    public Permissions Limit { get; init; } = Permissions.All;
+}
 
 /// <summary>Encrypts what only this Windows user on this PC may read.</summary>
 public interface ISecretStore

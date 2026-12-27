@@ -340,4 +340,21 @@ public class SidesTests
         await Task.Delay(1000);
         Assert.InRange(pair.Screen.Captures - captures, 13, 25);
     }
+
+    [Fact]
+    public async Task Ctrl_alt_del_needs_its_own_permission()
+    {
+        await using var normal = await new Pair().Start();
+        Assert.False(normal.Controller.Allowed.HasFlag(Permissions.CtrlAltDel));
+        await normal.Host.HandleAsync(new CtrlAltDel());
+        Assert.Empty(normal.Input.Done);
+
+        await using var service = await new Pair(allowed: Permissions.Screen | Permissions.Control | Permissions.CtrlAltDel).Start();
+        Assert.True(service.Controller.Allowed.HasFlag(Permissions.CtrlAltDel));
+        await service.Host.HandleAsync(new CtrlAltDel());
+        Assert.Single(service.Input.Done);
+        await service.Host.AllowAsync(Permissions.Screen | Permissions.CtrlAltDel); // not without control
+        await service.Host.HandleAsync(new CtrlAltDel());
+        Assert.Single(service.Input.Done);
+    }
 }

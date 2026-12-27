@@ -92,6 +92,8 @@ public interface IInput
 
     /// <summary>Lets go of everything that <see cref="Do"/> pressed.</summary>
     void ReleaseAll();
+
+    void CtrlAltDel();
 }
 
 public interface IClipboard

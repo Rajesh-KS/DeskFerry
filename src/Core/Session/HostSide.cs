@@ -24,6 +24,8 @@ public sealed class HostSide(
         permissions &= mode.Limit();
         if (!permissions.HasFlag(Permissions.Screen))
             permissions &= ~Permissions.Control; // nobody clicks blindly
+        if (!permissions.HasFlag(Permissions.Control))
+            permissions &= ~Permissions.CtrlAltDel;
         var before = Allowed;
         Allowed = permissions;
 
@@ -61,6 +63,9 @@ public sealed class HostSide(
                 break;
             case ReleaseAll:
                 input.ReleaseAll();
+                break;
+            case CtrlAltDel when Allowed.HasFlag(Permissions.CtrlAltDel):
+                input.CtrlAltDel();
                 break;
             case MouseMove or MouseButton or MouseWheel or Key when Allowed.HasFlag(Permissions.Control):
                 input.Do(message, message is MouseMove move ? MonitorOf(move) : null);

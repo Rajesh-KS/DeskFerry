@@ -66,6 +66,8 @@
                             <TextBlock Text="Sound" Margin="8,0,0,0" />
                         </StackPanel>
                     </CheckBox>
+                    <Button Content="Ctrl+Alt+Del" Command="{Binding Remote.CtrlAltDelCommand}" Style="{StaticResource Tool}"
+                            Visibility="{Binding Remote.CanCtrlAltDel, Converter={StaticResource ShowIf}}" />
                     <Button Click="ToggleChat" Style="{StaticResource Tool}" Visibility="{Binding Remote.CanChat, Converter={StaticResource ShowIf}}">
                         <StackPanel Orientation="Horizontal">
                             <Path Style="{StaticResource Icon}" Data="{StaticResource ChatIcon}" />

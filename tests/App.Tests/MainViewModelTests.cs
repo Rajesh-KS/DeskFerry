@@ -36,7 +36,7 @@ public class MainViewModelTests : IAsyncLifetime
 
     private string ServerCode => $"127.0.0.1:{_server.Port}#{_server.Fingerprint}";
 
-    private sealed class Pc(string folder, TimeSpan? passwordTime = null)
+    private sealed class Pc(string folder, TimeSpan? passwordTime = null, bool isService = false)
     {
         private readonly Lock _ui = new();
         private MainViewModel? _app;
@@ -47,7 +47,11 @@ public class MainViewModelTests : IAsyncLifetime
         public FakeSound Sound { get; } = new();
         public string Folder => folder;
 
-        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound, server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup()), action =>
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound, server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup())
+        {
+            NeedsAccessPassword = isService,
+            Limit = isService ? Permissions.Screen | Permissions.Control | Permissions.CtrlAltDel : Permissions.All,
+        }, action =>
         {
             lock (_ui)
                 action();
@@ -58,16 +62,16 @@ public class MainViewModelTests : IAsyncLifetime
             Wait.Until(() => Task.FromResult(condition(App)), what);
     }
 
-    private Pc NewPc(TimeSpan? passwordTime = null, string? folder = null)
+    private Pc NewPc(TimeSpan? passwordTime = null, string? folder = null, bool isService = false)
     {
-        var pc = new Pc(folder ?? _folder.File($"pc{_pcs.Count}"), passwordTime);
+        var pc = new Pc(folder ?? _folder.File($"pc{_pcs.Count}"), passwordTime, isService);
         _pcs.Add(pc);
         return pc;
     }
 
-    private async Task<Pc> OnlinePc(TimeSpan? passwordTime = null, string? folder = null)
+    private async Task<Pc> OnlinePc(TimeSpan? passwordTime = null, string? folder = null, bool isService = false)
     {
-        var pc = NewPc(passwordTime, folder);
+        var pc = NewPc(passwordTime, folder, isService);
         await pc.App.StartAsync();
         pc.App.ServerCode = ServerCode;
         await pc.App.SaveServerAsync();
@@ -528,6 +532,26 @@ public class MainViewModelTests : IAsyncLifetime
         Assert.Equal(Stage.Idle, mine.App.Stage);
         Assert.Contains("declined", mine.App.Notice);
         Assert.Equal(Stage.Idle, home.App.Stage);
+    }
+
+    [Fact]
+    public async Task The_service_gives_only_screen_and_control_and_never_asks()
+    {
+        var (mine, service) = (await OnlinePc(), await OnlinePc(isService: true));
+        mine.App.PartnerId = service.App.MyId;
+        await mine.App.ConnectAsync();
+        await mine.Until(a => a.Stage == Stage.Idle, "the no");
+        Assert.Contains("declined", mine.App.Notice);
+        Assert.Equal(Stage.Idle, service.App.Stage);
+
+        (service.App.Settings.NewPassword, service.App.Settings.Repeated) = (GoodPassword, GoodPassword);
+        await service.App.Settings.TurnOnAsync();
+        await CallOwn(mine, service);
+        await Enter(mine, GoodPassword);
+        await mine.Until(a => a.Remote?.CanControl == true, "control");
+        Assert.Equal(Permissions.Screen | Permissions.Control | Permissions.CtrlAltDel, mine.App.Remote!.Allowed);
+        mine.App.Remote.CtrlAltDelCommand.Execute(null);
+        await service.Until(_ => service.Input.Done.Any(d => d is CtrlAltDel), "the keys");
     }
 
     [Fact]

@@ -28,14 +28,18 @@ public sealed class WindowsScreen : IScreenSource
     private nint _original;
     private (int Width, int Height) _size;
     private readonly bool _useGraphicsCard;
+    private readonly InputDesktop? _desktop;
     private DuplicatedMonitor? _card;
     private MonitorInfo? _cardMonitor;
     private long _cardFailedAt;
     private int _cardFailures; // in a row
 
     /// <param name="useGraphicsCard">Off only for tests.</param>
-    public WindowsScreen(bool useGraphicsCard = true)
+    /// <param name="followsDesktop">Also shows the lock screen and security prompts. Only a program of the system may do that.</param>
+    public WindowsScreen(bool useGraphicsCard = true, bool followsDesktop = false)
     {
+        _desktop = followsDesktop ? new InputDesktop() : null;
+        _desktop?.Follow();
         _useGraphicsCard = useGraphicsCard;
         SetThreadDpiAwarenessContext(PerMonitorAwareV2);
         _dc = CreateCompatibleDC(0);
@@ -65,6 +69,9 @@ public sealed class WindowsScreen : IScreenSource
 
     public CaptureResult Capture(MonitorInfo monitor, Picture into, bool drawCursor, bool always)
     {
+        if (_desktop?.Follow() == true)
+            CloseCard(); // it belongs to the other desktop
+
         // On the lock screen and for security prompts Windows switches to a desktop that we may not open.
         var desktop = OpenInputDesktop(0, false, access: 1);
         if (desktop == 0)
@@ -129,6 +136,7 @@ public sealed class WindowsScreen : IScreenSource
     {
         CloseCard();
         FreeBitmap();
+        _desktop?.Dispose();
         DeleteDC(_dc);
     }
 

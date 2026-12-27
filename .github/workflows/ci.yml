@@ -37,6 +37,10 @@ jobs:
           path: publish/DeskFerry.exe
           if-no-files-found: error
           retention-days: 7
+      # Last, because it installs a service and locks the machine. The program was uploaded before.
+      - run: dotnet test tests/App.Tests/DeskFerry.App.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~ServiceTests" --logger "console;verbosity=detailed"
+        env:
+          DESKFERRY_PROGRAM: ${{ github.workspace }}\publish\DeskFerry.exe
 
   linux-server:
     runs-on: ubuntu-latest

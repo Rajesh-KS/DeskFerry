@@ -184,7 +184,7 @@ public class ScreenTests
 
         // The other pages, and a PC that opens with its access password.
         other.Model.Page = Page.Settings;
-        await other.Expect("16-settings", ["Unattended access", "Unattended access is off", "Turn on", "Start DeskFerry when I sign in to Windows", "Name shown to others", "Received files are saved in"], ["This PC is protected", "Write it down before you turn it on. It is not shown again."]);
+        await other.Expect("16-settings", ["Unattended access", "Unattended access is off", "Turn on", "Access while this PC is locked", "Not installed", "Start DeskFerry when I sign in to Windows", "Name shown to others", "Received files are saved in"], ["This PC is protected", "Write it down before you turn it on. It is not shown again."]);
         other.Model.Settings.SuggestCommand.Execute(null);
         await other.Expect("17-suggested-password", ["Write it down before you turn it on. It is not shown again."], []);
         var password = other.Model.Settings.Suggested;

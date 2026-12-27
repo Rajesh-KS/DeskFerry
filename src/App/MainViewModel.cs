@@ -745,7 +745,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 | (AllowFiles && AllowBrowse ? Permissions.Browse : 0)
                 | (AllowChat ? Permissions.Chat : 0)
                 | (AllowVoice ? Permissions.Voice : 0)
-                | (AllowSound ? Permissions.SystemSound : 0);
+                | (AllowSound ? Permissions.SystemSound : 0)
+                | (_devices.Limit & Permissions.CtrlAltDel);
+            allowed &= _devices.Limit;
             var host = new HostSide(_sessionMode, allowed, _devices.OpenScreen, _devices.Images, _devices.Video, _devices.Input, SendAsync);
             _host = host;
             _ = host.StartAsync();
@@ -875,6 +877,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 break;
             case Received { Message: Incoming { Access: Access.Password } incoming }:
                 AnswerUnattended(incoming);
+                break;
+            case Received { Message: Incoming incoming } when _devices.NeedsAccessPassword:
+                _ = SendAsync(new Answer(incoming.Session, false));
                 break;
             case Received { Message: Incoming incoming } when _guard.IsBlocked:
                 Notice = $"Refused a request from {incoming.Controller}: requests are blocked after {PasswordGuard.MaxTries} wrong passwords. Make a new password to allow them now.";

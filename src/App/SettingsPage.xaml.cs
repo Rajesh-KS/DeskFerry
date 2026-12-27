@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using DeskFerry.Windows;
 using Microsoft.Win32;
 
 namespace DeskFerry.App;
@@ -18,6 +20,7 @@ public partial class SettingsPage : UserControl
             if (e.NewValue is MainViewModel model)
                 model.Settings.PropertyChanged += Follow;
         };
+        IsVisibleChanged += (_, _) => ShowLockedAccess();
     }
 
     public bool HasSuggestion { get => (bool)GetValue(HasSuggestionProperty); set => SetValue(HasSuggestionProperty, value); }
@@ -44,6 +47,32 @@ public partial class SettingsPage : UserControl
         if (e.PropertyName == nameof(SettingsViewModel.Repeated) && Second.Password != settings.Repeated)
             Second.Password = settings.Repeated;
         HasSuggestion = settings.Suggested.Length > 0;
+    }
+
+    private void ShowLockedAccess() => LockedText.Text = LockedAccess.InstalledId is not { } id ? "Not installed"
+        : LockedAccess.IsOutdated ? $"Installed, ID {id}. It is from another version: open the setup and save it again."
+        : $"Installed, ID {id}";
+
+    /// <summary>Starts this program once more as an administrator. Windows asks the user first.</summary>
+    private async void SetUpLockedAccess(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel model)
+            return;
+        try
+        {
+            using var setup = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
+            {
+                UseShellExecute = true, Verb = "runas", ArgumentList = { Program.SetupArgument, model.ServerCode },
+            });
+            if (setup is not null)
+                await setup.WaitForExitAsync();
+        }
+        catch (Win32Exception)
+        {
+            // The user said no.
+        }
+
+        ShowLockedAccess();
     }
 
     private void ChooseFolder(object sender, RoutedEventArgs e)

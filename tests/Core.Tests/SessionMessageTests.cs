@@ -26,6 +26,7 @@ public class SessionMessageTests
         (new Key(0x1E, 0x41, false, true), "17001E00410001"),
         (new ReleaseAll(), "18"),
         (new ClipboardPart(true, [0x41]), "1E0141"),
+        (new CtrlAltDel(), "19"),
         (new Voice([1, 2]), "3C0102"),
         (new DirectSwitch(), "47"),
         (new DirectOffer(new byte[32], [new(System.Net.IPAddress.Parse("10.0.0.2"), 5000)]), "46" + new string('0', 64) + "01" + "00000000000000000000FFFF0A000002" + "1388"),
@@ -89,7 +90,7 @@ public class SessionMessageTests
     }
 
     [Theory]
-    [InlineData(SessionMode.RemoteControl, Permissions.All)]
+    [InlineData(SessionMode.RemoteControl, Permissions.All | Permissions.CtrlAltDel)]
     [InlineData(SessionMode.ViewOnly, Permissions.Screen | Permissions.Chat | Permissions.Voice | Permissions.SystemSound)]
     [InlineData(SessionMode.FilesOnly, Permissions.Files | Permissions.Browse | Permissions.Chat)]
     [InlineData(SessionMode.ChatOnly, Permissions.Chat | Permissions.Voice)]

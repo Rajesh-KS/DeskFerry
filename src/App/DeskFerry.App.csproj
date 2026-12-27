@@ -5,6 +5,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>DeskFerry</AssemblyName>
     <RootNamespace>DeskFerry.App</RootNamespace>
+    <StartupObject>DeskFerry.App.Program</StartupObject>
     <ApplicationIcon>DeskFerry.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>

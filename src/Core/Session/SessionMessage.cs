@@ -18,6 +18,9 @@ public enum Permissions : ushort
     SystemSound = 64,
     Browse = 128,
     All = 255,
+
+    /// <summary>Only a host that runs as a part of Windows can offer it.</summary>
+    CtrlAltDel = 256,
 }
 
 public static class SessionModes
@@ -25,7 +28,7 @@ public static class SessionModes
     /// <summary>The most that a mode can ever allow.</summary>
     public static Permissions Limit(this SessionMode mode) => mode switch
     {
-        SessionMode.RemoteControl => Permissions.All,
+        SessionMode.RemoteControl => Permissions.All | Permissions.CtrlAltDel,
         SessionMode.ViewOnly => Permissions.Screen | Permissions.Chat | Permissions.Voice | Permissions.SystemSound,
         SessionMode.FilesOnly => Permissions.Files | Permissions.Browse | Permissions.Chat,
         SessionMode.ChatOnly => Permissions.Chat | Permissions.Voice,
@@ -71,7 +74,7 @@ public abstract record SessionMessage
         SessionMessage? message = bytes[0] switch
         {
             Chat.Kind => new Chat(r.Text(int.MaxValue)),
-            Allowed.Kind => new Allowed((Permissions)r.U16() & Permissions.All),
+            Allowed.Kind => new Allowed((Permissions)r.U16() & (Permissions.All | Permissions.CtrlAltDel)),
             Echo.Kind => new Echo(r.U32()),
             EchoReply.Kind => new EchoReply(r.U32()),
             Monitors.Kind => new Monitors(ReadMonitors(ref r)),
@@ -85,6 +88,7 @@ public abstract record SessionMessage
             MouseWheel.Kind => new MouseWheel((short)r.U16(), r.YesNo()),
             Key.Kind => new Key(r.U16(), r.U16(), r.YesNo(), r.YesNo()),
             ReleaseAll.Kind => new ReleaseAll(),
+            CtrlAltDel.Kind => new CtrlAltDel(),
             ClipboardPart.Kind => new ClipboardPart(r.YesNo(), r.Rest()),
             FileOffer.Kind => new FileOffer(r.U32(), r.Size(), r.U32(), r.ShortText(), r.Text(FileOffer.MaxPath)),
             FileAnswer.Kind => new FileAnswer(r.U32(), r.YesNo()),
@@ -231,5 +235,12 @@ public sealed record Key(int ScanCode, int VirtualKey, bool IsExtended, bool IsD
 public sealed record ReleaseAll : SessionMessage
 {
     public const byte Kind = 24;
+    public override byte[] Encode() => [Kind];
+}
+
+/// <summary>Windows accepts these keys only from a real keyboard or from a service, so they are a message of their own.</summary>
+public sealed record CtrlAltDel : SessionMessage
+{
+    public const byte Kind = 25;
     public override byte[] Encode() => [Kind];
 }

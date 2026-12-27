@@ -54,6 +54,16 @@
                 </StackPanel>
             </Border>
             <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Content="Set up…" Click="SetUpLockedAccess" Style="{StaticResource Secondary}" Width="110" Margin="14,0,0,0" VerticalAlignment="Top" />
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Heading}" Text="Access while this PC is locked" />
+                        <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" Text="Needs a Windows service for the lock screen, for signing in and for administrator prompts. Nothing is installed before you say so. Windows asks for an administrator." />
+                        <TextBlock x:Name="LockedText" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,10,0,0" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
                 <StackPanel>
                     <TextBlock Style="{StaticResource Heading}" Text="Startup" />
                     <CheckBox Style="{StaticResource Check}" Margin="0,14,0,0" IsChecked="{Binding Settings.StartsWithWindows}" Content="Start DeskFerry when I sign in to Windows" />

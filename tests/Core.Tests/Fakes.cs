@@ -133,6 +133,7 @@ internal sealed class FakeInput : IInput
     public int Released;
     public void Do(SessionMessage input, MonitorInfo? monitor) => Done.Add(input);
     public void ReleaseAll() => Released++;
+    public void CtrlAltDel() => Done.Add(new CtrlAltDel());
 }
 
 internal sealed class FakeClipboard : IClipboard
