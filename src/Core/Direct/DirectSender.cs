@@ -114,7 +114,8 @@ internal sealed class DirectSender
         _lostAfterPackets = Math.Min(_lostAfterPackets * 2, 48);
         if ((_lostInJam -= late) > 0 || _windowBefore == double.MaxValue)
             return;
-        (_window, _slowStartEnd) = (Math.Max(_window, _windowBefore), _slowStartEndBefore);
+        _window = Math.Max(_window, _windowBefore);
+        _slowStartEnd = Math.Min(_slowStartEndBefore, _window); // but no more doubling, or the next jam is a real one
         _windowBefore = double.MaxValue;
     }
 

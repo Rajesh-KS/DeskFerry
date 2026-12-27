@@ -17,7 +17,6 @@ internal static class Program
         {
             Job = args.Contains(LockedAccess.HostArgument) ? Job.LockedHost : args.Contains(SetupArgument) ? Job.Setup : Job.Normal,
         };
-        app.InitializeComponent();
         return app.Run();
     }
 }

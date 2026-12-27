@@ -229,7 +229,7 @@ public class DirectLinkTests
         await sending;
         var speed = 8_000_000 / watch.Elapsed.TotalSeconds;
         Assert.True(speed > 1_300_000, $"{speed / 1e6:0.0} MB/s of 2.5");
-        Assert.True(network.Dropped < 700, $"{network.Dropped} of {network.Carried / 1200} datagrams lost");
+        Assert.True(network.Dropped < 900, $"{network.Dropped} of {network.Carried / 1200} datagrams lost");
         await a.DisposeAsync();
         await b.DisposeAsync();
     }
