@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using DeskFerry.Core;
+using DeskFerry.Core.Direct;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using DeskFerry.Core.Session;
@@ -26,7 +27,7 @@ public class RogueServerTests : IDisposable
         using var certificate = ServerCertificate.LoadOrCreate(_folder.File("rogue.pfx"));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var app = new MainViewModel(DeviceKey.Create(), new AppSettings(_folder.File("app")), new AppDevices("PC", _folder.File("received"), () => new FakeScreen(), new FakeCodec(), new FakeVideo(), new FakeInput(), new FakeClipboard(), new FakeSound()), a =>
+        var app = new MainViewModel(DeviceKey.Create(), new AppSettings(_folder.File("app")), new AppDevices("PC", _folder.File("received"), () => new FakeScreen(), new FakeCodec(), new FakeVideo(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server)), a =>
         {
             a();
             return Task.CompletedTask;

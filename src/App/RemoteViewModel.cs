@@ -7,11 +7,13 @@ namespace DeskFerry.App;
 public sealed class RemoteViewModel : Observable, IDisposable
 {
     private readonly ControllerSide _side;
+    private readonly Func<bool> _isDirect;
     private readonly DateTimeOffset _start = DateTimeOffset.Now;
 
-    public RemoteViewModel(IPictureCodec images, IVideoCodec video, SessionMode mode, Func<SessionMessage, ValueTask<bool>> send, Func<Action, Task> onUi)
+    public RemoteViewModel(IPictureCodec images, IVideoCodec video, SessionMode mode, Func<SessionMessage, ValueTask<bool>> send, Func<bool> isDirect, Func<Action, Task> onUi)
     {
         Mode = mode;
+        _isDirect = isDirect;
         Send = send;
         _side = new ControllerSide(images, video, send) { ShowFrame = frame => onUi(() => FrameArrived?.Invoke(frame)) };
         _side.Changed += () => _ = onUi(Refresh);
@@ -71,7 +73,7 @@ public sealed class RemoteViewModel : Observable, IDisposable
         {
             var time = DateTimeOffset.Now - _start;
             var ping = _side.Ping is { } p ? $"{p.TotalMilliseconds:0} ms" : "…";
-            return $"Via server   Ping {ping}   {_side.FramesPerSecond:0} FPS{(_side.IsVideo ? " video" : "")}   {time:hh\\:mm\\:ss}";
+            return $"{(_isDirect() ? "Direct" : "Via server")}   Ping {ping}   {_side.FramesPerSecond:0} FPS{(_side.IsVideo ? " video" : "")}   {time:hh\\:mm\\:ss}";
         }
     }
 

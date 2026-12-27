@@ -1,6 +1,7 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Windows;
+using DeskFerry.Core.Direct;
 using DeskFerry.Core.Security;
 using DeskFerry.Windows;
 
@@ -42,7 +43,8 @@ public partial class App : Application
 
         var devices = new AppDevices(Environment.MachineName,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DeskFerry"),
-            () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new WindowsInput(), new WindowsClipboard(), new WindowsSound());
+            () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new WindowsInput(), new WindowsClipboard(), new WindowsSound(),
+            server => new UdpNetwork(server));
         var model = new MainViewModel(key, settings, devices, action => Dispatcher.InvokeAsync(action).Task);
         new MainWindow(model).Show();
         await model.StartAsync();

@@ -24,7 +24,9 @@ This works only while both PCs are on this network.
 
 You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRESS` below.
 
-1. In the control panel of the cloud company, allow incoming **TCP port 7443**.
+1. In the control panel of the cloud company, allow incoming **TCP port 7443** and **UDP port 7443**.
+   UDP is only used to tell a PC its public address, so that two PCs can connect directly. Without it
+   everything still works, but more data goes through the server.
 2. Unzip the Linux artifact and copy the program to the VM:
 
        scp -i KEY-FILE DeskFerry.Server ubuntu@VM-ADDRESS:
@@ -66,6 +68,7 @@ You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRE
 The Ubuntu images of Oracle Cloud have a second firewall inside the VM. Open the port there too:
 
     sudo iptables -I INPUT -p tcp --dport 7443 -j ACCEPT
+    sudo iptables -I INPUT -p udp --dport 7443 -j ACCEPT
     sudo netfilter-persistent save
 
 ## Good to know

@@ -15,7 +15,8 @@ There will never be a hidden mode. When someone is connected, the host always se
 - Encryption algorithms and video codecs are not our own. They come from .NET, Windows and
   well-known libraries.
 - C# and .NET 10 for app and server, WPF for the windows.
-- All data goes through the server first (TCP). A direct connection comes later (UDP).
+- A session starts through the server (TCP) and changes to a direct connection (UDP) if there is a way.
+  Then the two PCs know the internet address of each other.
 - QUIC is not used, because .NET supports it only on newer Windows versions.
 - `src/Core` has no Windows code, so that an Android app can use the same protocol.
 
@@ -36,7 +37,7 @@ The protocol has not been audited by an expert. See [SECURITY.md](../SECURITY.md
 
 ## Phases
 
-Current phase: 7.
+Current phase: 8.
 
 | Phase | What |
 | --- | --- |

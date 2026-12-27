@@ -60,6 +60,7 @@ This runs inside `Data`, so the server carries it without being part of it. The 
 | 4 | host | host tag (32 bytes) |
 | 5 | host | wrong password; `u8` tries left |
 | 6 | both | encrypted data |
+| 7 | both | the direct connection is dead, see below |
 
 Anything else, or a message at the wrong time, ends the session.
 
@@ -129,6 +130,8 @@ The first decrypted byte is the kind. Unknown kinds are ignored; a broken messag
 | 61 | MicState | both | `u8` on; only information for the other side |
 | 62 | WantSound | controller | `u8` on: it wants to hear the host PC |
 | 63 | PcSound | host | one Opus packet, two channels |
+| 70 | DirectOffer | both | 32 random bytes, `u8` count, for each address 16 bytes IPv6 (or IPv4 as `::ffff:`) and `u16` port |
+| 71 | DirectSwitch | both | empty: my next messages come directly |
 
 Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 system sound,
 128 browse folders. The host enforces them; what the controller asks for does not matter.
@@ -160,6 +163,41 @@ like `C:\Folder` are accepted, never network paths.
 **Sound.** Opus with 48,000 samples a second, 20 ms in each packet. Silence is not sent. A microphone is
 turned on only by the user of that PC. The host sends what it plays only with the permission 64, after
 `WantSound`, and not while the voice of the controller plays, because that would come back.
+
+## Direct connection
+
+After the session is open, both PCs try to reach each other without the server. If that fails, nothing changes.
+
+**Public address.** An app sends a UDP datagram to the port of the server: `DFwhoami`, 16 random bytes and
+24 zero bytes. The server replies with `DFyouare`, the same 16 bytes, the address (16 bytes) and the port
+(`u16`) that it sees.
+
+**Keys.** HKDF-SHA256 without salt over the 32 bytes of the controller and the 32 bytes of the host from
+`DirectOffer`, info `DeskFerry direct v4`, 128 bytes: datagrams from the controller, datagrams from the
+host, report of the controller, report of the host.
+
+**Datagrams** have at most 1,200 bytes: `u64` number, then AES-256-GCM of the content with a 16-byte tag.
+The nonce is four zero bytes and the number. A number is never used twice; the receiver ignores numbers
+that it knows. Anything that does not decrypt is ignored. The content is one of these, or an Ack followed
+by Data:
+
+| Byte | Name | Content |
+| --- | --- | --- |
+| 1 | Probe | `u64` random, then zero bytes up to the full size |
+| 2 | ProbeReply | the same `u64`, then zero bytes up to the full size |
+| 3 | Ack | `u32` microseconds since the newest datagram came, `u64` place in the stream up to which the sender may go, `u8` count (1 to 32), ranges of received numbers: `u64` first, `u64` last + 1, highest range first |
+| 4 | Data | `u64` place in the stream, `u16` length, bytes |
+
+Both sides send a Probe to all addresses every 0.2 seconds, for up to 10 seconds. A reply proves that a way
+works in both directions. After that something is sent at least every 2 seconds.
+
+**Stream.** Each `Data` payload that would go through the server becomes `u32` length and the bytes. Lost
+bytes are sent again in new datagrams.
+
+**Changing.** `DirectSwitch` is the last message of a side through the server; the encryption counts on
+without a gap. If nothing arrives for 8 seconds, a side sends through the server: byte 7, `u64` number of
+complete messages that came directly, HMAC-SHA256 over these nine bytes. The other side does the same and
+sends all later messages again through the server. There is no second attempt in that session.
 
 ## Messages
 

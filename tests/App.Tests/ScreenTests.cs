@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using DeskFerry.Core.Direct;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using DeskFerry.Core.Session;
@@ -216,7 +217,7 @@ public class ScreenTests
     private static OpenApp Open(string folder)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound()), a => dispatcher.InvokeAsync(a).Task);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server)), a => dispatcher.InvokeAsync(a).Task);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,

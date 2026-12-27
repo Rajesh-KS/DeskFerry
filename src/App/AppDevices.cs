@@ -1,3 +1,5 @@
+using DeskFerry.Core;
+using DeskFerry.Core.Direct;
 using DeskFerry.Core.Session;
 
 namespace DeskFerry.App;
@@ -6,4 +8,4 @@ namespace DeskFerry.App;
 /// <param name="ReceiveFolder">Where files from other PCs are saved.</param>
 public sealed record AppDevices(
     string PcName, string ReceiveFolder, Func<IScreenSource> OpenScreen, IPictureCodec Images, IVideoCodec Video, IInput Input, IClipboard Clipboard,
-    ISoundDevices Sound);
+    ISoundDevices Sound, Func<ServerAddress, IDirectNetwork> OpenNetwork);

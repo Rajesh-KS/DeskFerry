@@ -3,6 +3,7 @@ using System.IO;
 using DeskFerry.Core;
 using DeskFerry.Core.Client;
 using DeskFerry.Core.Audio;
+using DeskFerry.Core.Direct;
 using DeskFerry.Core.Files;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
@@ -54,7 +55,10 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private Task _running = Task.CompletedTask;
     private Task _restarting = Task.CompletedTask;
     private volatile uint _session;
+    private ServerAddress? _server;
     private volatile SecureSession? _secure;
+    private volatile SessionRoute? _route;
+    private volatile DirectPath? _path;
     private volatile HostSide? _host;
     private volatile RemoteViewModel? _remote;
     private volatile FileTransfers? _files;
@@ -481,6 +485,10 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
         _secure?.Close();
         _secure = null;
+        _route = null;
+        if (_path is { } path)
+            _ = path.DisposeAsync().AsTask(); // closes the direct connection
+        _path = null;
         if (_host is { } host)
             _ = host.DisposeAsync().AsTask(); // stops the screen and lets go of all keys
         if (_files is { } files)
@@ -525,6 +533,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
 
         _stop = new CancellationTokenSource();
+        _server = address;
         _client = new ServerClient(address, _key, ReceiveAsync);
         _running = RunAsync(_client, _stop.Token);
     }
@@ -555,11 +564,18 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             return;
         }
 
-        if (_secure is not { } secure || data.Session != _session)
+        if (_route is { } route && data.Session == _session)
+            await route.ReceiveRelayedAsync(data.Bytes);
+    }
+
+    /// <summary>For messages through the server and direct ones, one at a time and in order.</summary>
+    private async Task ReceiveAsync(SecureSession secure, byte[] bytes)
+    {
+        if (secure != _secure)
             return;
         try
         {
-            switch (await secure.ReceiveAsync(data.Bytes))
+            switch (await secure.ReceiveAsync(bytes))
             {
                 case Plain plain:
                     await HandleAsync(secure, SessionMessage.Decode(plain.Bytes));
@@ -600,6 +616,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         else if (message is FileOffer or FileAnswer or FilePart or FileEnd or FileResult or FileCancel or FileProgress
                  or ListFolder or FolderListing or GetFile or GetFileRefused)
             await (_files?.HandleAsync(message) ?? Task.CompletedTask);
+        else if (message is DirectOffer or DirectSwitch)
+            _path?.Handle(message);
         else if (message is Voice or MicState or WantSound or PcSound)
             _sound?.Handle(message);
         else if (message is not null)
@@ -640,7 +658,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
         else
         {
-            var remote = new RemoteViewModel(_devices.Images, _devices.Video, _sessionMode, SendAsync, _onUi);
+            var route = _route!;
+            var remote = new RemoteViewModel(_devices.Images, _devices.Video, _sessionMode, SendAsync, () => route.IsDirect, _onUi);
             remote.PropertyChanged += (_, _) =>
             {
                 ShowPermissions();
@@ -652,6 +671,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
 
         Stage = Stage.InSession;
+        _path = new DirectPath(secure, _route!, _devices.OpenNetwork(_server!), IsHost);
+        _path.Start();
     }
 
     private async Task TickAsync(SecureSession secure, RemoteViewModel remote)
@@ -800,11 +821,13 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         IsHost = Stage == Stage.Asked;
         Page = Page.Home;
         var session = _session;
-        ValueTask<bool> Carry(byte[] bytes) => _client!.SendAsync(new Data(session, bytes));
-        var secure = IsHost
-            ? SecureSession.ForHost(new SessionContext(session, _sessionMode, Controller: _peer, Host: _me), _guard, Carry)
-            : SecureSession.ForController(new SessionContext(session, _sessionMode, Controller: _me, Host: _peer), Carry);
+        SecureSession? secure = null;
+        var route = new SessionRoute(bytes => _client!.SendAsync(new Data(session, bytes)), bytes => ReceiveAsync(secure!, bytes));
+        secure = IsHost
+            ? SecureSession.ForHost(new SessionContext(session, _sessionMode, Controller: _peer, Host: _me), _guard, route.SendAsync)
+            : SecureSession.ForController(new SessionContext(session, _sessionMode, Controller: _me, Host: _peer), route.SendAsync);
         _secure = secure;
+        _route = route;
         Notice = "";
         Stage = Stage.Verifying;
         _ = EndIfNoPasswordAsync(secure);

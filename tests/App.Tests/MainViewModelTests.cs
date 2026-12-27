@@ -1,6 +1,7 @@
 using System.IO;
 using DeskFerry.App;
 using DeskFerry.Core.Client;
+using DeskFerry.Core.Direct;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using DeskFerry.Core.Session;
@@ -45,7 +46,7 @@ public class MainViewModelTests : IAsyncLifetime
         public FakeClipboard Clipboard { get; } = new();
         public FakeSound Sound { get; } = new();
 
-        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound), action =>
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound, server => new UdpNetwork(server)), action =>
         {
             lock (_ui)
                 action();
@@ -460,6 +461,20 @@ public class MainViewModelTests : IAsyncLifetime
         host.Clipboard.Copy("later");
         await Task.Delay(300);
         Assert.Equal("from host", controller.Clipboard.Text);
+    }
+
+    [Fact]
+    public async Task The_session_leaves_the_server_if_there_is_a_direct_way()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.Remote!.Status.StartsWith("Direct"), "the direct way");
+        host.App.Draft = "still here";
+        await host.App.SendAsync();
+        await controller.Until(a => a.Messages.Count == 1, "the message");
+        controller.Clipboard.Copy("directly");
+        await host.Until(_ => host.Clipboard.Text == "directly", "the text");
+        await host.App.DisconnectAsync();
+        await controller.Until(a => a.Stage == Stage.Idle, "the end");
     }
 
     [Fact]
