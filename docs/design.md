@@ -28,6 +28,8 @@ There will never be a hidden mode. When someone is connected, the host always se
 - Five wrong passwords block further tries. The host counts them, not the server.
 - Changed, repeated or oversized messages end the connection.
 - File names are checked, files stay inside the chosen folder, and no file is opened by itself.
+- The controller cannot click or type in DeskFerry's own windows on the host, so it cannot answer for the
+  person there. With full control there are other ways to change a PC, so the host has to keep watching.
 - No secret or key goes into the repository.
 
 The protocol has not been audited by an expert. See [SECURITY.md](../SECURITY.md).

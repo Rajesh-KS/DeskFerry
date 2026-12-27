@@ -172,6 +172,56 @@ public class FileTransferTests : IDisposable
         Assert.Empty(Directory.GetFiles(Path.Combine(_root, "received-b")));
     }
 
+    /// <summary>The yes comes from the user, the cancel from the network, on different threads.</summary>
+    [Fact]
+    public async Task A_yes_and_a_cancel_at_the_same_time_leave_nothing_behind()
+    {
+        var files = new FileTransfers(Folder("r"), _ => ValueTask.FromResult(true), () => true);
+        for (uint id = 1; id <= 500; id++)
+        {
+            await files.HandleAsync(new FileOffer(id, 5, 0, "a.txt", ""));
+            var asked = files.All[^1];
+            var yes = Task.Run(() => files.AnswerAsync(asked, accept: true));
+            await Task.Run(() => files.HandleAsync(new FileCancel(id, BySender: true)));
+            await yes;
+            Assert.Equal(TransferState.Cancelled, asked.State);
+        }
+
+        Assert.Empty(Directory.GetFiles(Path.Combine(_root, "r")));
+    }
+
+    [Fact]
+    public async Task A_file_that_is_open_in_another_program_can_be_sent()
+    {
+        var (a, b) = Connect();
+        var path = MakeFile("report.docx", 1000);
+        using var word = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        await SendAndAccept(a, b, path);
+        await Until(a, t => t.State == TransferState.Finished);
+    }
+
+    /// <summary>A sleeping disk must not stop the mouse.</summary>
+    [Fact]
+    public async Task A_slow_folder_does_not_hold_up_other_messages()
+    {
+        using var disk = new ManualResetEventSlim();
+        var listed = new TaskCompletionSource<SessionMessage>();
+        var files = new FileTransfers(Folder("r"), m => { listed.TrySetResult(m); return ValueTask.FromResult(true); }, () => true,
+            canBrowse: () => { disk.Wait(); return true; });
+        var handled = Task.Run(() => files.HandleAsync(new ListFolder(1, "")));
+        try
+        {
+            await handled.WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.False(listed.Task.IsCompleted);
+        }
+        finally
+        {
+            disk.Set();
+        }
+
+        Assert.IsType<FolderListing>(await listed.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
     [Fact]
     public async Task Several_files_go_one_after_the_other()
     {
@@ -303,26 +353,27 @@ public class FileTransferTests : IDisposable
     [Fact]
     public async Task Without_permission_no_folder_and_no_file_is_shown()
     {
-        var sent = new List<SessionMessage>();
-        var host = new FileTransfers(Folder("r"), m => { sent.Add(m); return ValueTask.FromResult(true); }, () => true, canBrowse: () => false);
+        var sent = Channel.CreateUnbounded<SessionMessage>();
+        var host = new FileTransfers(Folder("r"), m => ValueTask.FromResult(sent.Writer.TryWrite(m)), () => true, canBrowse: () => false);
         await host.HandleAsync(new ListFolder(1, ""));
+        var listing = Assert.IsType<FolderListing>(await sent.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
         await host.HandleAsync(new GetFile(2, @"C:\Windows\win.ini"));
         await host.HandleAsync(new FileOffer(1, 5, 0, "a.txt", @"C:\Windows"));
-        var listing = Assert.IsType<FolderListing>(sent[0]);
         Assert.Equal(FolderStatus.Denied, listing.Status);
         Assert.Empty(listing.Entries);
-        Assert.Equal(new GetFileRefused(2), sent[1]);
-        Assert.Equal(new FileAnswer(1, false), sent[2]);
+        Assert.Equal(new GetFileRefused(2), await sent.Reader.ReadAsync());
+        Assert.Equal(new FileAnswer(1, false), await sent.Reader.ReadAsync());
         Assert.Empty(host.All);
     }
 
     [Fact]
     public async Task The_start_list_has_real_folders()
     {
-        var sent = new List<SessionMessage>();
-        var host = new FileTransfers(Folder("r"), m => { sent.Add(m); return ValueTask.FromResult(true); }, () => true, canBrowse: () => true);
+        var sent = Channel.CreateUnbounded<SessionMessage>();
+        var host = new FileTransfers(Folder("r"), m => ValueTask.FromResult(sent.Writer.TryWrite(m)), () => true, canBrowse: () => true);
         await host.HandleAsync(new ListFolder(1, ""));
-        var listing = Assert.IsType<FolderListing>(Assert.Single(sent));
+        var listing = Assert.IsType<FolderListing>(await sent.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.True(listing.IsLast);
         Assert.True(listing.Entries.Length > 0 && listing.Entries.All(e => e.IsFolder && Directory.Exists(e.Name)));
     }
 

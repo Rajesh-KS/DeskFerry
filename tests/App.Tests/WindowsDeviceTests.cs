@@ -17,7 +17,6 @@ namespace DeskFerry.App.Tests;
 [Collection("Screen")]
 public class WindowsDeviceTests
 {
-    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Native.POINT point);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 
     private static Picture Take(GdiScreen screen, MonitorInfo monitor)
@@ -110,7 +109,7 @@ public class WindowsDeviceTests
         {
             input.Do(new Core.Session.MouseMove(0, x, y), monitor);
             Thread.Sleep(50);
-            Assert.True(GetCursorPos(out var at));
+            Assert.True(Native.GetCursorPos(out var at));
             Assert.Equal((x, y), (at.X, at.Y));
         }
     }
@@ -120,7 +119,7 @@ public class WindowsDeviceTests
     {
         using var screen = new GdiScreen();
         var monitor = screen.Monitors()[0];
-        var input = new WindowsInput();
+        var input = new WindowsInput(reachesOwnWindows: true);
         var box = new TextBox { FontSize = 30 };
         var window = Show(Colors.White, box);
         var wheel = 0;
@@ -153,6 +152,45 @@ public class WindowsDeviceTests
         await Settle();
         Assert.False(GetAsyncKeyState(0x10) < 0, "shift is still down");
         window.Close();
+    });
+
+    /// <summary>Or the controller could allow files and disconnecting for the person at this PC.</summary>
+    [Fact]
+    public void The_controller_cannot_use_the_windows_of_this_program() => UiThread.Run(async () =>
+    {
+        using var screen = new GdiScreen();
+        var monitor = screen.Monitors()[0];
+        var input = new WindowsInput();
+        var allow = new Button { Content = "Allow" };
+        var clicks = 0;
+        allow.Click += (_, _) => clicks++;
+        var window = Show(Colors.White, allow);
+        allow.Focus();
+        await Settle(600);
+
+        const int space = 0x39, leftButton = 1;
+        var middle = allow.PointToScreen(new Point(100, 60));
+        Click((int)middle.X, (int)middle.Y);
+        input.Do(new Core.Session.Key(space, 0x20, false, true), null);
+        input.Do(new Core.Session.Key(space, 0x20, false, false), null);
+        await Settle();
+        Assert.Equal(0, clicks);
+
+        // Everywhere else it works.
+        input.Do(new Core.Session.MouseMove(0, monitor.Width - 1, 0), monitor);
+        input.Do(new Core.Session.MouseButton(PointerButton.Left, true), null);
+        await Settle();
+        var isDown = GetAsyncKeyState(leftButton) < 0;
+        input.ReleaseAll();
+        window.Close();
+        Assert.True(isDown, "a click outside of the window was lost");
+
+        void Click(int x, int y)
+        {
+            input.Do(new Core.Session.MouseMove(0, x, y), monitor);
+            input.Do(new Core.Session.MouseButton(PointerButton.Left, true), null);
+            input.Do(new Core.Session.MouseButton(PointerButton.Left, false), null);
+        }
     });
 
     [Fact]

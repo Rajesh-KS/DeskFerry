@@ -4,7 +4,8 @@ A free, open-source remote desktop app, written from scratch in C#.
 Windows to Windows first; Android later.
 
 **Status: early development.** You can see and control another Windows PC after its user accepts and
-tells you a one-time password. The connection is encrypted from PC to PC. The encryption has not
+tells you a one-time password. Text that you copy appears on both PCs, and you can send files, look
+into folders if the host allows it, and chat. The connection is encrypted from PC to PC. The encryption has not
 been checked by an expert, so do not rely on it for sensitive data.
 
 ## Try it
@@ -29,7 +30,7 @@ The server and its tests also build on Linux.
 
     src/Core     protocol, login, password check and encryption
     src/App      Windows app (WPF)
-    src/Windows  screen, mouse and keyboard of Windows
+    src/Windows  screen, mouse, keyboard and clipboard of Windows
     src/Server   IDs, connection setup and relay server
     tests/       tests
     docs/        design, protocol and server setup

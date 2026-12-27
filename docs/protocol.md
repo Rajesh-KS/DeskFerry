@@ -113,6 +113,18 @@ The first decrypted byte is the kind. Unknown kinds are ignored; a broken messag
 | 22 | MouseWheel | controller | `i16` delta (120 is one step), `u8` sideways |
 | 23 | Key | controller | `u16` scan code, `u16` Windows key code, `u8` extended, `u8` down |
 | 24 | ReleaseAll | controller | empty: let go of all keys and buttons |
+| 30 | ClipboardPart | both | `u8` last part, part of the UTF-8 text |
+| 40 | FileOffer | both | `u32` file, `i64` size, `u32` request or 0, name (`u16` length, UTF-8), folder or empty |
+| 41 | FileAnswer | receiver | `u32` file, `u8`: 0 no, 1 yes |
+| 42 | FilePart | sender | `u32` file, bytes |
+| 43 | FileEnd | sender | `u32` file, SHA-256 of the whole file |
+| 44 | FileResult | receiver | `u32` file, `u8`: 0 failed, 1 saved |
+| 45 | FileCancel | both | `u32` file, `u8`: 1 from the sender of the file, 0 from its receiver |
+| 46 | FileProgress | receiver | `u32` file, `i64` bytes written so far |
+| 50 | ListFolder | controller | `u32` request, path; an empty path asks for drives and usual folders |
+| 51 | FolderListing | host | `u32` request, `u8` status, `u8` last part, entries |
+| 52 | GetFile | controller | `u32` request, path |
+| 53 | GetFileRefused | host | `u32` request |
 
 Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 system sound,
 128 browse folders. The host enforces them; what the controller asks for does not matter.
@@ -121,6 +133,18 @@ Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 sy
 `u16` width, `u16` height, `u16` count, and for each changed area `u16` x, y, width, height, `u32` length
 and a JPEG image. The host never has more than two frames on the way that were not confirmed with
 `FrameShown`.
+
+**Clipboard.** Only text, at most 2 MB, and only what is copied during the session. Text that a password
+manager marks as private is not sent.
+
+**Files.** Each side numbers the files it sends, from 1. The user of the receiving PC allows every file,
+except one that this side asked for with `GetFile`; the host's user allows that one before `FileOffer`
+comes. Never more than 1 MB is on the way without `FileProgress`. The receiver writes to a temporary name,
+compares size and hash, and only then gives the file its name. It cleans the name and never replaces a file.
+
+**Folders.** Only with the permission 128. A name is a `u16` length and UTF-8; an entry is `u8` folder,
+`i64` size, `i64` seconds since 1970, and the name. Status: 1 fine, 2 not allowed, 3 not found. Only paths
+like `C:\Folder` are accepted, never network paths.
 
 ## Messages
 

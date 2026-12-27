@@ -23,6 +23,7 @@ public sealed class FileTransfers : IAsyncDisposable
     private readonly List<Transfer> _all = [];
     private readonly Dictionary<Transfer, Incoming> _incoming = [];
     private readonly SemaphoreSlim _writing = new(1, 1);
+    private readonly SemaphoreSlim _reading = new(1, 1);
     private readonly Channel<Transfer> _ready = Channel.CreateUnbounded<Transfer>();
     private readonly CancellationTokenSource _over = new();
     private readonly Task _sending;
@@ -87,13 +88,8 @@ public sealed class FileTransfers : IAsyncDisposable
     /// <summary>The user of this PC said yes or no to a transfer in the state <see cref="TransferState.Asking"/>.</summary>
     public async Task AnswerAsync(Transfer transfer, bool accept)
     {
-        lock (_lock)
-        {
-            if (transfer.State != TransferState.Asking)
-                return;
-            transfer.State = accept ? TransferState.WaitingForThem : TransferState.Declined;
-        }
-
+        if (!Move(transfer, TransferState.Asking, accept ? TransferState.WaitingForThem : TransferState.Declined))
+            return;
         if (transfer.IsSending)
             await (accept ? OfferAsync(transfer) : _send(new GetFileRefused(transfer.Request)).AsTask());
         else if (accept)
@@ -119,8 +115,7 @@ public sealed class FileTransfers : IAsyncDisposable
                 await TakeOfferAsync(offer);
                 break;
             case FileAnswer answer when Find(answer.Id, isSending: true) is { State: TransferState.WaitingForThem } transfer:
-                transfer.State = answer.Accept ? TransferState.Running : TransferState.Declined;
-                if (answer.Accept)
+                if (Move(transfer, TransferState.WaitingForThem, answer.Accept ? TransferState.Running : TransferState.Declined) && answer.Accept)
                     _ready.Writer.TryWrite(transfer);
                 Changed?.Invoke(transfer);
                 break;
@@ -145,9 +140,7 @@ public sealed class FileTransfers : IAsyncDisposable
                 break;
 
             case ListFolder list:
-                var (status, entries) = _canBrowse() ? FolderReader.Read(list.Path) : (FolderStatus.Denied, []);
-                foreach (var listing in FolderListing.Split(list.Request, status, entries))
-                    await _send(listing);
+                _ = Task.Run(() => ShowFolderAsync(list)); // a sleeping disk needs seconds
                 break;
             case FolderListing listing:
                 Listed?.Invoke(listing);
@@ -172,6 +165,22 @@ public sealed class FileTransfers : IAsyncDisposable
         foreach (var transfer in All)
             await StopAsync(transfer, TransferState.Cancelled);
         await _sending;
+    }
+
+    private async Task ShowFolderAsync(ListFolder list)
+    {
+        await _reading.WaitAsync();
+        try
+        {
+            var (status, entries) = _canBrowse() ? FolderReader.Read(list.Path) : (FolderStatus.Denied, []);
+            foreach (var listing in FolderListing.Split(list.Request, status, entries))
+                if (!await _send(listing))
+                    return;
+        }
+        finally
+        {
+            _reading.Release();
+        }
     }
 
     // Sending
@@ -229,7 +238,7 @@ public sealed class FileTransfers : IAsyncDisposable
 
     private async Task SendFileAsync(Transfer transfer, CancellationToken stop)
     {
-        await using var file = new FileStream(transfer.LocalPath, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize: 0, useAsync: true);
+        await using var file = new FileStream(transfer.LocalPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 0, useAsync: true);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[FilePart.MaxBytes];
         for (long sent = 0; sent < transfer.Size;)
@@ -303,12 +312,13 @@ public sealed class FileTransfers : IAsyncDisposable
                 throw new IOException("Not enough space.");
             transfer.LocalPath = Path.Combine(folder, $"{transfer.Name}.{Guid.NewGuid():N}.part");
             _incoming[transfer] = new Incoming(new FileStream(transfer.LocalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0, useAsync: true));
-            transfer.State = TransferState.Running;
-            isOpen = true;
+            isOpen = Move(transfer, TransferState.WaitingForThem, TransferState.Running);
+            if (!isOpen) // cancelled in the meantime
+                await RemoveHalfFileAsync(transfer);
         }
         catch (Exception e) when (IsFileProblem(e))
         {
-            transfer.State = TransferState.Failed;
+            Move(transfer, TransferState.WaitingForThem, TransferState.Failed);
         }
         finally
         {
@@ -373,7 +383,8 @@ public sealed class FileTransfers : IAsyncDisposable
             if (isGood)
             {
                 transfer.SavedAs = GiveName(transfer);
-                transfer.State = TransferState.Finished;
+                lock (_lock)
+                    transfer.State = TransferState.Finished; // also when a cancel came too late
             }
         }
         catch (Exception e) when (IsFileProblem(e))
@@ -401,8 +412,8 @@ public sealed class FileTransfers : IAsyncDisposable
             var path = Path.Combine(folder, name);
             if (File.Exists(path) || Directory.Exists(path))
                 continue;
+            MarkAsForeign(transfer.LocalPath);
             File.Move(transfer.LocalPath, path, overwrite: false);
-            MarkAsForeign(path);
             return path;
         }
     }
@@ -438,10 +449,7 @@ public sealed class FileTransfers : IAsyncDisposable
         await _writing.WaitAsync();
         try
         {
-            if (_incoming.Remove(transfer, out var incoming))
-                await incoming.File.DisposeAsync();
-            if (!transfer.IsSending && transfer.LocalPath.EndsWith(".part", StringComparison.Ordinal))
-                File.Delete(transfer.LocalPath); // our own unfinished file
+            await RemoveHalfFileAsync(transfer);
         }
         catch (Exception e) when (IsFileProblem(e))
         {
@@ -454,6 +462,27 @@ public sealed class FileTransfers : IAsyncDisposable
 
         Changed?.Invoke(transfer);
         return true;
+    }
+
+    /// <summary>The caller holds <see cref="_writing"/>.</summary>
+    private async Task RemoveHalfFileAsync(Transfer transfer)
+    {
+        if (_incoming.Remove(transfer, out var incoming))
+            await incoming.File.DisposeAsync();
+        if (!transfer.IsSending && transfer.LocalPath.EndsWith(".part", StringComparison.Ordinal))
+            File.Delete(transfer.LocalPath);
+    }
+
+    /// <summary>The user and the network can change a transfer at the same moment. Only one of them wins.</summary>
+    private bool Move(Transfer transfer, TransferState from, TransferState to)
+    {
+        lock (_lock)
+        {
+            if (transfer.State != from)
+                return false;
+            transfer.State = to;
+            return true;
+        }
     }
 
     private Transfer? Find(uint id, bool isSending)

@@ -6,7 +6,11 @@ namespace DeskFerry.Windows;
 
 /// <summary>Moves the mouse and presses keys on this PC for the person who controls it.</summary>
 /// <remarks>Windows does not let a normal program do this in windows of administrators.</remarks>
-public sealed class WindowsInput : IInput
+/// <param name="reachesOwnWindows">
+/// Only for tests. Otherwise clicks and keys never reach the windows of DeskFerry itself: a question
+/// like "Allow this file?" is for the person at this PC, not for the one who controls it.
+/// </param>
+public sealed class WindowsInput(bool reachesOwnWindows = false) : IInput
 {
     /// <summary>Marks our own input, so that <see cref="KeyboardHook"/> never sends it on in a circle.</summary>
     internal const nint OwnInput = 0x44464552;
@@ -30,7 +34,7 @@ public sealed class WindowsInput : IInput
                 case MouseButton button:
                     Press(button.Button, button.IsDown);
                     break;
-                case MouseWheel wheel:
+                case MouseWheel wheel when !IsOwnWindowUnderMouse():
                     Mouse(wheel.IsHorizontal ? WheelSideways : Wheel, data: wheel.Delta);
                     break;
                 case Key { ScanCode: <= 0xFF, VirtualKey: <= 0xFF } key:
@@ -69,6 +73,8 @@ public sealed class WindowsInput : IInput
 
     private void Press(PointerButton button, bool isDown)
     {
+        if (isDown && IsOwnWindowUnderMouse())
+            return;
         if (isDown ? !_buttons.Add(button) : !_buttons.Remove(button))
             return;
 
@@ -88,6 +94,8 @@ public sealed class WindowsInput : IInput
 
     private void Press((int Scan, int Virtual, bool Extended) key, bool isDown)
     {
+        if (isDown && IsOwn(GetForegroundWindow()))
+            return;
         if (isDown)
             _keys.Add(key); // a held key repeats, that is fine
         else if (!_keys.Remove(key))
@@ -99,6 +107,22 @@ public sealed class WindowsInput : IInput
             type = 1,
             u = { ki = new KEYBDINPUT { wVk = (short)(key.Scan != 0 ? 0 : key.Virtual), wScan = (short)key.Scan, dwFlags = flags, dwExtraInfo = OwnInput } },
         });
+    }
+
+    private bool IsOwnWindowUnderMouse()
+    {
+        var before = SetThreadDpiAwarenessContext(PerMonitorAwareV2);
+        var isOwn = GetCursorPos(out var at) && IsOwn(WindowFromPoint(at));
+        SetThreadDpiAwarenessContext(before);
+        return isOwn;
+    }
+
+    private bool IsOwn(nint window)
+    {
+        if (reachesOwnWindows || window == 0)
+            return false;
+        GetWindowThreadProcessId(window, out var process);
+        return process == Environment.ProcessId;
     }
 
     private static void Mouse(int flags, int x = 0, int y = 0, int data = 0) => Send(new INPUT
