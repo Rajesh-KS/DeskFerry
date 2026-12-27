@@ -21,10 +21,14 @@ public class SessionHubTests
 
     private static void AssertReceived(FakePeer peer, params Message[] expected) => Assert.Equal(expected, peer.Received());
 
+    private static Connect Call(FakePeer target) => new(target.Id, SessionMode.ViewOnly, "PC");
+
     private uint Ask()
     {
-        _hub.Connect(_controller, _host.Id);
-        var session = Assert.IsType<Incoming>(Assert.Single(_host.Received())).Session;
+        _hub.Connect(_controller, Call(_host));
+        var incoming = Assert.IsType<Incoming>(Assert.Single(_host.Received()));
+        Assert.Equal(new Incoming(incoming.Session, _controller.Id, SessionMode.ViewOnly, "PC"), incoming);
+        var session = incoming.Session;
         AssertReceived(_controller, new ConnectPending(session, _host.Id));
         return session;
     }
@@ -175,8 +179,8 @@ public class SessionHubTests
     public void Offline_unknown_and_own_ids_are_refused()
     {
         _hub.Remove(_host);
-        _hub.Connect(_controller, _host.Id);
-        _hub.Connect(_controller, _controller.Id);
+        _hub.Connect(_controller, Call(_host));
+        _hub.Connect(_controller, Call(_controller));
         AssertReceived(_controller,
             new ConnectFailed(_host.Id, ConnectFailure.Offline),
             new ConnectFailed(_controller.Id, ConnectFailure.OwnId));
@@ -186,9 +190,9 @@ public class SessionHubTests
     public void A_pc_can_be_in_only_one_session()
     {
         Join();
-        _hub.Connect(_third, _host.Id);
-        _hub.Connect(_third, _controller.Id);
-        _hub.Connect(_host, _third.Id);
+        _hub.Connect(_third, Call(_host));
+        _hub.Connect(_third, Call(_controller));
+        _hub.Connect(_host, Call(_third));
         AssertReceived(_third,
             new ConnectFailed(_host.Id, ConnectFailure.Busy),
             new ConnectFailed(_controller.Id, ConnectFailure.Busy));

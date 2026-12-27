@@ -212,7 +212,7 @@ internal sealed class ClientConnection(RelayServer server, Socket socket, string
                 Send(new ConnectFailed(connect.Target, ConnectFailure.TooMany));
                 break;
             case Connect connect:
-                server.Hub.Connect(this, connect.Target);
+                server.Hub.Connect(this, connect);
                 break;
             case Answer answer:
                 server.Hub.Answer(this, answer.Session, answer.Accept);

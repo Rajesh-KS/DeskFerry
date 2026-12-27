@@ -9,7 +9,7 @@ using Org.BouncyCastle.Utilities;
 namespace DeskFerry.Core.Security;
 
 /// <summary>Who is in a session. Both sides must see the same, or the password check fails.</summary>
-public sealed record SessionContext(uint Session, DeviceId Controller, DeviceId Host);
+public sealed record SessionContext(uint Session, SessionMode Mode, DeviceId Controller, DeviceId Host);
 
 /// <summary>
 /// One try of one password. J-PAKE (RFC 8236, three passes) turns the same password on both sides
@@ -109,12 +109,13 @@ internal sealed class PasswordHandshake(SessionRole role, SessionContext context
 
     private static IncrementalHash StartTranscript(SessionContext context)
     {
-        var ids = new byte[12];
+        var ids = new byte[13];
         BinaryPrimitives.WriteUInt32BigEndian(ids, context.Session);
         BinaryPrimitives.WriteUInt32BigEndian(ids.AsSpan(4), context.Controller.Value);
         BinaryPrimitives.WriteUInt32BigEndian(ids.AsSpan(8), context.Host.Value);
+        ids[12] = (byte)context.Mode;
         var transcript = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        transcript.AppendData("DeskFerry session v2"u8);
+        transcript.AppendData("DeskFerry session v3"u8);
         transcript.AppendData(ids);
         return transcript;
     }

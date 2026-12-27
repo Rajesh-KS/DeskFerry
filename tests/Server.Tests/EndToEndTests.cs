@@ -25,9 +25,11 @@ public class EndToEndTests : IDisposable
     private static ServerAddress AddressOf(RelayServer server, int? port = null) =>
         new("127.0.0.1", port ?? server.Port, server.Fingerprint);
 
+    private static Connect Call(DeviceId target) => new(target, SessionMode.RemoteControl, "Test PC");
+
     private static async Task<uint> Join(TestDevice controller, TestDevice host, DeviceId hostId)
     {
-        Assert.True(await controller.Client.SendAsync(new Connect(hostId)));
+        Assert.True(await controller.Client.SendAsync(Call(hostId)));
         var session = (await host.Next<Incoming>()).Session;
         await host.Client.SendAsync(new Answer(session, true));
         await host.Next<SessionStarted>();
@@ -44,9 +46,9 @@ public class EndToEndTests : IDisposable
         var controllerId = await controller.Online();
         var hostId = await host.Online();
 
-        await controller.Client.SendAsync(new Connect(hostId));
+        await controller.Client.SendAsync(Call(hostId));
         var incoming = await host.Next<Incoming>();
-        Assert.Equal(controllerId, incoming.Controller);
+        Assert.Equal(new Incoming(incoming.Session, controllerId, SessionMode.RemoteControl, "Test PC"), incoming);
         await host.Client.SendAsync(new Answer(incoming.Session, true));
 
         Assert.Equal(new SessionStarted(incoming.Session, controllerId, SessionRole.Host), await host.Next<SessionStarted>());
@@ -68,7 +70,7 @@ public class EndToEndTests : IDisposable
         await using var controller = new TestDevice(AddressOf(server));
         await using var host = new TestDevice(AddressOf(server));
         await controller.Online();
-        await controller.Client.SendAsync(new Connect(await host.Online()));
+        await controller.Client.SendAsync(Call(await host.Online()));
         var session = (await host.Next<Incoming>()).Session;
 
         await controller.Client.SendAsync(new Data(session, [1]));
@@ -111,9 +113,9 @@ public class EndToEndTests : IDisposable
         await using var server = RelayServer.Start(Options with { ConnectsPerMinute = 1 });
         await using var me = new TestDevice(AddressOf(server));
         var id = await me.Online();
-        await me.Client.SendAsync(new Connect(id));
+        await me.Client.SendAsync(Call(id));
         Assert.Equal(ConnectFailure.OwnId, (await me.Next<ConnectFailed>()).Reason);
-        await me.Client.SendAsync(new Connect(id));
+        await me.Client.SendAsync(Call(id));
         Assert.Equal(ConnectFailure.TooMany, (await me.Next<ConnectFailed>()).Reason);
     }
 

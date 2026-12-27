@@ -1,4 +1,5 @@
 using System.Text;
+using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using Xunit;
 
@@ -6,7 +7,7 @@ namespace DeskFerry.Core.Tests;
 
 public class SecureSessionTests
 {
-    private static readonly SessionContext Context = new(7, Controller: new DeviceId(111_111_111), Host: new DeviceId(222_222_222));
+    private static readonly SessionContext Context = new(7, SessionMode.ViewOnly, Controller: new DeviceId(111_111_111), Host: new DeviceId(222_222_222));
 
     /// <summary>Two PCs with a server in between that can do what it wants with the messages.</summary>
     private sealed class Wire
@@ -223,12 +224,13 @@ public class SecureSessionTests
 
     // The server could lie about who is calling. Then the two sides do not agree and nothing opens.
     [Theory]
-    [InlineData(8u, 111_111_111u, 222_222_222u)]
-    [InlineData(7u, 333_333_333u, 222_222_222u)]
-    [InlineData(7u, 111_111_111u, 333_333_333u)]
-    public async Task Both_sides_must_agree_who_is_in_the_session(uint session, uint controller, uint host)
+    [InlineData(8u, 2, 111_111_111u, 222_222_222u)]
+    [InlineData(7u, 1, 111_111_111u, 222_222_222u)]
+    [InlineData(7u, 2, 333_333_333u, 222_222_222u)]
+    [InlineData(7u, 2, 111_111_111u, 333_333_333u)]
+    public async Task Both_sides_must_agree_who_does_what(uint session, int mode, uint controller, uint host)
     {
-        var wire = new Wire(hostSees: new SessionContext(session, new DeviceId(controller), new DeviceId(host)));
+        var wire = new Wire(hostSees: new SessionContext(session, (SessionMode)mode, new DeviceId(controller), new DeviceId(host)));
         try
         {
             await wire.TryPassword(wire.Guard.Password);
@@ -339,7 +341,7 @@ public class SecureSessionTests
     {
         var wire = await new Wire().Open();
         await wire.Controller.SendAsync(new byte[SecureSession.MaxPlain]);
-        Assert.Equal(Protocol.Data.MaxBytes, wire.Seen[^1].Bytes.Length);
+        Assert.Equal(Data.MaxBytes, wire.Seen[^1].Bytes.Length);
         await Assert.ThrowsAsync<ArgumentException>(async () => await wire.Controller.SendAsync(new byte[SecureSession.MaxPlain + 1]));
     }
 }

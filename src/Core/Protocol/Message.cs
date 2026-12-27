@@ -1,5 +1,3 @@
-using System.Buffers.Binary;
-
 namespace DeskFerry.Core.Protocol;
 
 // Documented in docs/protocol.md. Never renumber a type or a code: old apps depend on them.
@@ -29,6 +27,9 @@ public enum ConnectFailure : byte
 
 public enum SessionRole : byte { Controller = 1, Host = 2 }
 
+/// <summary>What the controller asks for. The host can allow less, never more.</summary>
+public enum SessionMode : byte { RemoteControl = 1, ViewOnly = 2, FilesOnly = 3, ChatOnly = 4 }
+
 public enum EndReason : byte { Ended = 1, ConnectionLost = 2, TimedOut = 3 }
 
 public abstract record Message
@@ -38,7 +39,7 @@ public abstract record Message
     /// <exception cref="ProtocolException">The type, a length or a code is not in the protocol.</exception>
     public static Message Decode(Frame frame)
     {
-        var r = new Reader(frame.Payload);
+        var r = new PayloadReader(frame.Payload);
         Message message = frame.Type switch
         {
             Hello.Type => new Hello(r.U16(), r.Rest()),
@@ -50,10 +51,10 @@ public abstract record Message
             Error.Type => new Error(r.Code<ErrorCode>()),
             StatusQuery.Type => new StatusQuery(r.Id()),
             StatusReply.Type => new StatusReply(r.Id(), r.Code<Availability>()),
-            Connect.Type => new Connect(r.Id()),
+            Connect.Type => new Connect(r.Id(), r.Code<SessionMode>(), r.Text(Connect.MaxName)),
             ConnectPending.Type => new ConnectPending(r.U32(), r.Id()),
             ConnectFailed.Type => new ConnectFailed(r.Id(), r.Code<ConnectFailure>()),
-            Incoming.Type => new Incoming(r.U32(), r.Id()),
+            Incoming.Type => new Incoming(r.U32(), r.Id(), r.Code<SessionMode>(), r.Text(Connect.MaxName)),
             Answer.Type => new Answer(r.U32(), r.YesNo()),
             SessionStarted.Type => new SessionStarted(r.U32(), r.Id(), r.Code<SessionRole>()),
             EndSession.Type => new EndSession(r.U32()),
@@ -65,55 +66,7 @@ public abstract record Message
         return message;
     }
 
-    protected static byte[] U32(uint value)
-    {
-        var bytes = new byte[4];
-        BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
-        return bytes;
-    }
-
-    private ref struct Reader(byte[] payload)
-    {
-        private ReadOnlySpan<byte> _left = payload;
-
-        public byte[] Bytes(int count)
-        {
-            if (_left.Length < count)
-                throw new ProtocolException("Message is too short.");
-            var bytes = _left[..count].ToArray();
-            _left = _left[count..];
-            return bytes;
-        }
-
-        public byte[] Rest() => Bytes(_left.Length);
-        public ushort U16() => BinaryPrimitives.ReadUInt16BigEndian(Bytes(2));
-        public uint U32() => BinaryPrimitives.ReadUInt32BigEndian(Bytes(4));
-
-        public DeviceId Id()
-        {
-            var id = new DeviceId(U32());
-            return id.IsValid ? id : throw new ProtocolException("Not a nine-digit ID.");
-        }
-
-        public bool YesNo() => Bytes(1)[0] switch
-        {
-            0 => false,
-            1 => true,
-            _ => throw new ProtocolException("Not a yes or no."),
-        };
-
-        public T Code<T>() where T : struct, Enum
-        {
-            var code = (T)Enum.ToObject(typeof(T), Bytes(1)[0]);
-            return Enum.IsDefined(code) ? code : throw new ProtocolException($"Unknown {typeof(T).Name}.");
-        }
-
-        public readonly void End()
-        {
-            if (!_left.IsEmpty)
-                throw new ProtocolException("Message is too long.");
-        }
-    }
+    protected static byte[] U32(uint value) => PayloadReader.U32(value);
 }
 
 // Login
@@ -183,11 +136,12 @@ public sealed record StatusReply(DeviceId Id, Availability Availability) : Messa
 
 // Sessions
 
-/// <summary>Controller to server.</summary>
-public sealed record Connect(DeviceId Target) : Message
+/// <summary>Controller to server. The name is what the controller's PC calls itself; nobody checks it.</summary>
+public sealed record Connect(DeviceId Target, SessionMode Mode, string Name) : Message
 {
     public const byte Type = 32;
-    public override Frame Encode() => new(Type, U32(Target.Value));
+    public const int MaxName = 64;
+    public override Frame Encode() => new(Type, [.. U32(Target.Value), (byte)Mode, .. PayloadReader.Text(Name, MaxName)]);
 }
 
 /// <summary>Server to controller: the host is being asked.</summary>
@@ -205,10 +159,10 @@ public sealed record ConnectFailed(DeviceId Target, ConnectFailure Reason) : Mes
 }
 
 /// <summary>Server to host: someone wants to connect.</summary>
-public sealed record Incoming(uint Session, DeviceId Controller) : Message
+public sealed record Incoming(uint Session, DeviceId Controller, SessionMode Mode, string Name) : Message
 {
     public const byte Type = 35;
-    public override Frame Encode() => new(Type, [.. U32(Session), .. U32(Controller.Value)]);
+    public override Frame Encode() => new(Type, [.. U32(Session), .. U32(Controller.Value), (byte)Mode, .. PayloadReader.Text(Name, Connect.MaxName)]);
 }
 
 /// <summary>Host to server.</summary>

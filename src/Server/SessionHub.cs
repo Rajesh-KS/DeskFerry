@@ -65,8 +65,9 @@ public sealed class SessionHub(TimeProvider time)
             return _online.ContainsKey(id);
     }
 
-    public void Connect(IPeer controller, DeviceId target)
+    public void Connect(IPeer controller, Connect request)
     {
+        var target = request.Target;
         lock (_lock)
         {
             if (target == controller.Id)
@@ -81,7 +82,7 @@ public sealed class SessionHub(TimeProvider time)
                 _sessions.Add(controller, session);
                 _sessions.Add(host, session);
                 controller.Send(new ConnectPending(session.Id, target));
-                host.Send(new Incoming(session.Id, controller.Id));
+                host.Send(new Incoming(session.Id, controller.Id, request.Mode, request.Name));
             }
         }
     }

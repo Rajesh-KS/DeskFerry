@@ -20,10 +20,10 @@ public class MessageTests
         (new Error(ErrorCode.Replaced), 7, "05"),
         (new StatusQuery(Id), 16, "1CC8B2FB"),
         (new StatusReply(Id, Availability.Online), 17, "1CC8B2FB01"),
-        (new Connect(Id), 32, "1CC8B2FB"),
+        (new Connect(Id, SessionMode.ViewOnly, "PC é"), 32, "1CC8B2FB02504320C3A9"),
         (new ConnectPending(7, Id), 33, "000000071CC8B2FB"),
         (new ConnectFailed(Id, ConnectFailure.Busy), 34, "1CC8B2FB02"),
-        (new Incoming(7, Id), 35, "000000071CC8B2FB"),
+        (new Incoming(7, Id, SessionMode.RemoteControl, ""), 35, "000000071CC8B2FB01"),
         (new Answer(7, true), 36, "0000000701"),
         (new SessionStarted(7, Id, SessionRole.Host), 37, "000000071CC8B2FB02"),
         (new EndSession(7), 38, "00000007"),
@@ -66,6 +66,8 @@ public class MessageTests
     [InlineData(7, "00")] // unknown codes
     [InlineData(7, "FF")]
     [InlineData(17, "1CC8B2FB09")]
+    [InlineData(32, "1CC8B2FB")] // no mode
+    [InlineData(32, "1CC8B2FB05")]
     [InlineData(34, "1CC8B2FB00")]
     [InlineData(36, "0000000702")] // neither yes nor no
     [InlineData(37, "000000071CC8B2FB03")]
@@ -74,5 +76,14 @@ public class MessageTests
     public void Refuses_a_malformed_message(int type, string payload)
     {
         Assert.Throws<ProtocolException>(() => Message.Decode(new Frame((byte)type, Convert.FromHexString(payload))));
+    }
+
+    [Fact]
+    public void A_long_name_is_cut_and_an_oversized_one_refused()
+    {
+        var name = new string('é', 40); // 80 bytes
+        var sent = (Connect)Message.Decode(new Connect(Id, SessionMode.ViewOnly, name).Encode());
+        Assert.Equal(new string('é', 32), sent.Name);
+        Assert.Throws<ProtocolException>(() => Message.Decode(new Frame(32, [0x1C, 0xC8, 0xB2, 0xFB, 1, .. new byte[65]])));
     }
 }
