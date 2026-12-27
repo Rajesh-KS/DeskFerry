@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using DeskFerry.Core.Direct;
+using DeskFerry.Core.Lan;
 using DeskFerry.Core.Security;
 using DeskFerry.Windows;
 
@@ -67,7 +68,10 @@ public partial class App : Application
         var devices = new AppDevices(Environment.MachineName,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DeskFerry"),
             () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new WindowsInput(), new WindowsClipboard(), new WindowsSound(),
-            server => new UdpNetwork(server), new SecretStore(), new Startup());
+            server => new UdpNetwork(server), new SecretStore(), new Startup())
+        {
+            Network = new LanFinder(),
+        };
         var model = new MainViewModel(key, settings, devices, action => Dispatcher.InvokeAsync(action).Task);
         var window = new MainWindow(model);
         window.Closed += (_, _) => Shutdown();
@@ -76,8 +80,6 @@ public partial class App : Application
         if (!e.Args.Contains(WindowsStartup.InBackground))
             window.Show();
         await model.StartAsync();
-        if (model.IsEditingServer)
-            window.ShowAgain(); // it needs its user: there is no server, or the one in this app did not start
     }
 
     protected override void OnExit(ExitEventArgs e)

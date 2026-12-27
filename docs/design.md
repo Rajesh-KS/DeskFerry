@@ -19,13 +19,15 @@ There will never be a hidden mode. When someone is connected, the host always se
   Then the two PCs know the internet address of each other.
 - QUIC is not used, because .NET supports it only on newer Windows versions.
 - `src/Core` has no Windows code, so that an Android app can use the same protocol.
-- The server is also inside the app, so that two people need only one program. It runs only after its user
-  pressed "Make this PC the server", and it is the same code as the server for Linux.
+- No PC ever depends on a third one. In one network, PCs find each other by their ID, and the app of the PC
+  that is called contains the small server for that call. Between networks a server on the internet is needed;
+  it runs on the free plan of Cloudflare, or on any Linux computer.
+- A PC makes its ID from its key, so it has the same ID with and without the internet.
 
 ## Security rules
 
 - TLS between app and server, and separate end-to-end encryption between the two PCs.
-- The server stores only IDs and public keys. It must not be able to read screens, files or passwords.
+- A server stores only IDs and public keys. It must not be able to read screens, files or passwords.
 - Nothing is sent before the host agrees and the keys are checked.
 - The host enforces every permission itself. Hiding a button on the other side is not enough.
 - Five wrong passwords block further tries. The host counts them, not the server.
@@ -60,5 +62,6 @@ All phases are built. Nobody has tested them on many PCs yet.
 | 9 | Access to your own PC, settings, device list |
 | 10 | Windows service: lock screen, UAC, Ctrl+Alt+Del |
 | 11 | The server inside the app |
+| 12 | Same network without any server; server for the internet at Cloudflare; no server code |
 
 Android comes next.

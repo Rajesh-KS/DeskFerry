@@ -1,41 +1,44 @@
-# Running a DeskFerry server
+# Servers
 
-Both PCs need the same server. It gives out IDs and passes the data on. It cannot read screens, files or chat.
+**PCs in the same network need no server.** DeskFerry finds them by their ID.
 
-| Where | What you need |
-| --- | --- |
-| On one of your Windows PCs | Nothing more: the server is inside DeskFerry |
-| On a Linux computer that is always on | `DeskFerry-server-linux-x64` (Intel or AMD) or `DeskFerry-server-linux-arm64` |
+PCs in different networks need one computer on the internet that introduces them to each other and, if they
+cannot connect directly, passes their data on. It cannot read screens, files or chat. There are two ways to have one:
 
-Both come from the latest CI run: **Actions**, pick a run, then **Artifacts**. Neither needs .NET.
+| | Cloudflare | Your own Linux computer |
+| --- | --- | --- |
+| Costs | Free plan, no credit card | What the computer costs |
+| Always on | Yes | If you keep it on |
+| Needs | An account at Cloudflare | A public address, TCP and UDP port 7443 |
 
-## On a Windows PC, inside DeskFerry
+Both PCs must use the same server.
 
-1. Press **Make this PC the server**. When Windows asks about the firewall, allow **private networks**.
-2. Press **Copy server code** and send the code to the user of the other PC.
-3. There: paste it under "Which server should this PC use?" and press **Save**.
+## Cloudflare, free
 
-To see the code again, press **Server code** at the bottom left.
+1. Make an account at [cloudflare.com](https://dash.cloudflare.com/sign-up). The free plan is enough.
+2. Press this button and connect your GitHub account when it asks. It copies the folder `cloud` into a new
+   repository of yours and starts it:
 
-- The server runs as long as DeskFerry does. DeskFerry then stays next to the clock when you close its window.
-  While the PC is off or asleep, or its user is signed out, the other PCs cannot connect to each other.
-- If the router gives the PC another address, the old code stops working. Send the new one.
-- **Stop the server** keeps the key and the IDs, so that the same code works again later.
-- The key is in `%LOCALAPPDATA%\DeskFerry\server`. Never share that folder.
-- Another server on the same PC uses the same port. Close it first.
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Rajesh-KS/DeskFerry/tree/main/cloud)
+3. Open the address that you get, for example `https://deskferry.NAME.workers.dev`. It must say
+   "DeskFerry server, protocol 5".
+4. In DeskFerry on both PCs: **Settings**, "Internet server", **Change**, paste the address, **Save**.
+   The bottom left then says "Online".
 
-### From other places
+`NAME` is the same for everything in your account and everyone who uses your server can see it. You can change it
+on the page "Workers & Pages".
 
-The code works only where the other PC can reach this one. For the internet there are two ways:
+What is free there per day (December 2026): 100,000 requests and 13,000 GB-seconds. DeskFerry uses one object
+that sleeps when nobody talks, and 20 messages count as one request. An open app needs about 150 requests a day at
+most, because of its pings. Data of a session counts only while the two PCs cannot connect directly. If a limit is
+reached, the server stops until midnight UTC; nothing is charged. PCs in the same network do not notice.
 
-- **Tailscale** (or another private network) on both PCs. Use the server code that is shown for it.
-- **Your router** passes TCP and UDP port 7443 on to this PC. In the server code, replace the address before
-  `:7443` with the public address of your router. This cannot work if your internet provider does not give you
-  a public address of your own, which is common.
+The numbers in `cloud/wrangler.jsonc` limit how many new IDs and connections one internet address can have.
 
-## Over the internet, on a Linux VM
+## A Linux computer
 
-You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRESS` below.
+The program is `DeskFerry-server-linux-x64` (Intel or AMD) or `DeskFerry-server-linux-arm64`, from the latest CI run:
+**Actions**, pick a run, then **Artifacts**. It needs no .NET. You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRESS` below.
 
 1. In the control panel of the cloud company, allow incoming **TCP port 7443** and **UDP port 7443**.
    UDP is only used to tell a PC its public address, so that two PCs can connect directly. Without it
@@ -76,7 +79,8 @@ You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRE
        sudo systemctl enable --now deskferry
        sudo journalctl -u deskferry | grep PUBLIC-ADDRESS
 
-6. Replace `PUBLIC-ADDRESS` in that line with the address of the VM. That is the server code for the app.
+6. Replace `PUBLIC-ADDRESS` in that line with the address of the VM. That is the server code: in DeskFerry on both PCs,
+   **Settings**, "Internet server", **Change**, paste it, **Save**.
 
 The Ubuntu images of Oracle Cloud have a second firewall inside the VM. Open the port there too:
 
@@ -87,7 +91,7 @@ The Ubuntu images of Oracle Cloud have a second firewall inside the VM. Open the
 ## Good to know
 
 - Back up the data folder (`/var/lib/deskferry` above). `server.pfx` is the server's secret key: never share it or put it on GitHub.
-  Without this folder every PC gets a new ID and needs a new server code.
+  Without this folder every PC needs a new server code.
 - The log shows IDs going online and offline. It does not contain internet addresses or messages.
 - Limits per internet address: 20 connections, 10 new IDs an hour, 120 status checks and
   20 connection requests a minute, 4 MB of data a second.

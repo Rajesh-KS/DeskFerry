@@ -10,51 +10,54 @@ namespace DeskFerry.App;
 /// <summary>Installs the service for access while this PC is locked. Needs an administrator.</summary>
 public static class LockedAccessSetup
 {
-    private static readonly TimeSpan OnlineTime = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan OnlineTime = TimeSpan.FromSeconds(8);
 
     /// <param name="program">The program file to install.</param>
+    /// <param name="server">The internet server that the app uses, or empty.</param>
     /// <returns>The ID for this access. It is another one than that of the app.</returns>
     /// <exception cref="InvalidOperationException">With a text for the user. Nothing runs then.</exception>
-    public static async Task<string> InstallAsync(string program, string serverCode, string password, bool allowCtrlAltDel)
+    public static async Task<string> InstallAsync(string program, string server, string password, bool allowCtrlAltDel)
     {
-        if (!ServerAddress.TryParse(serverCode, out var server))
-            throw new InvalidOperationException("Set the server code in DeskFerry first.");
         if (AccessPassword.Problem(password) is { } problem)
             throw new InvalidOperationException(problem);
 
         await Task.Run(() => LockedAccess.CopyProgram(program));
         var settings = new AppSettings(LockedAccess.DataFolder);
-        settings.Change(s => s with { ServerCode = server.ToString(), PcName = $"{Environment.MachineName} (locked)" });
-        var id = await FindIdAsync(server, KeyStore.LoadOrCreate(LockedAccess.DataFolder, DataProtectionScope.LocalMachine));
+        var key = KeyStore.LoadOrCreate(LockedAccess.DataFolder, DataProtectionScope.LocalMachine);
+        var address = ServerAddress.TryParse(server, out var given) ? given : null;
+        var choice = await FreeChoiceAsync(address, key, settings.Now.IdChoice);
+        settings.Change(s => s with { InternetServer = address?.ToString() == ProductInfo.InternetServer ? null : address?.ToString(), IdChoice = choice, PcName = $"{Environment.MachineName} (locked)" });
+        var id = DeviceId.For(key.PublicKey, choice);
         await new OwnAccess(settings, new SecretStore(DataProtectionScope.LocalMachine)).TurnOnAsync(password, id);
         LockedAccess.AllowCtrlAltDel(allowCtrlAltDel);
         await Task.Run(() => LockedAccess.CreateAndStart(id.ToString()));
         return id.ToString();
     }
 
-    /// <summary>The server gives the ID, and the saved password belongs to it. So it is needed first.</summary>
-    private static async Task<DeviceId> FindIdAsync(ServerAddress server, DeviceKey key)
+    /// <summary>
+    /// The saved password belongs to the ID, so the ID must not change later because another PC already has it.
+    /// Without an answer of the server the first one is used; that is nearly always right.
+    /// </summary>
+    private static async Task<int> FreeChoiceAsync(ServerAddress? server, DeviceKey key, int choice)
     {
-        var found = new TaskCompletionSource<DeviceId>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var stop = new CancellationTokenSource();
-        var running = new ServerClient(server, key, e =>
+        for (var tries = 0; server is not null && tries < DeviceId.Choices; tries++)
         {
-            if (e is LinkChanged { Id: { } id })
-                found.TrySetResult(id);
-            return Task.CompletedTask;
-        }).RunAsync(stop.Token);
-        try
-        {
-            return await found.Task.WaitAsync(OnlineTime);
-        }
-        catch (TimeoutException)
-        {
-            throw new InvalidOperationException("The server did not answer. Check that DeskFerry is online and try again.");
-        }
-        finally
-        {
+            var answer = new TaskCompletionSource<LinkChanged>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var stop = new CancellationTokenSource();
+            var running = new ServerClient(server, key, DeviceId.For(key.PublicKey, choice), e =>
+            {
+                if (e is LinkChanged { State: LinkState.Online or LinkState.Stopped } link)
+                    answer.TrySetResult(link);
+                return Task.CompletedTask;
+            }, new ClientOptions { Once = true, ConnectTime = OnlineTime }).RunAsync(stop.Token);
+            var isTaken = (await answer.Task).Problem == LinkProblem.IdTaken;
             await stop.CancelAsync();
             await running;
+            if (!isTaken)
+                break;
+            choice = (choice + 1) % DeviceId.Choices;
         }
+
+        return choice;
     }
 }

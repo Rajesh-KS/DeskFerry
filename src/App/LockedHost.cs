@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Threading;
 using DeskFerry.Core.Direct;
+using DeskFerry.Core.Lan;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Session;
 using DeskFerry.Windows;
@@ -39,6 +40,7 @@ internal sealed class LockedHost
             new Nothing(), new Nothing(), server => new UdpNetwork(server), new SecretStore(DataProtectionScope.LocalMachine), new Nothing())
         {
             NeedsAccessPassword = true,
+            Network = new LanFinder(),
             Limit = limit,
         };
         var model = new MainViewModel(key, settings, devices, action => dispatcher.InvokeAsync(action).Task);

@@ -9,12 +9,12 @@ namespace DeskFerry.App;
 /// <summary>Runs as an administrator, after Windows has asked. The password is typed here, so that it never leaves this program.</summary>
 public partial class SetupWindow : Window
 {
-    private readonly string? _serverCode;
+    private readonly string? _server;
 
-    /// <param name="serverCode">The server that the app uses.</param>
-    public SetupWindow(string? serverCode)
+    /// <param name="server">The internet server that the app uses.</param>
+    public SetupWindow(string? server)
     {
-        _serverCode = serverCode;
+        _server = server;
         InitializeComponent();
         SourceInitialized += (_, _) => TitleBar.Darken(this);
         AllowKeys.IsChecked = LockedAccess.InstalledId is not null && LockedAccess.CanCtrlAltDel;
@@ -40,7 +40,7 @@ public partial class SetupWindow : Window
 
         await WorkAsync("Installing…", async () =>
         {
-            await LockedAccessSetup.InstallAsync(Environment.ProcessPath!, _serverCode ?? "", First.Password, AllowKeys.IsChecked == true);
+            await LockedAccessSetup.InstallAsync(Environment.ProcessPath!, _server ?? "", First.Password, AllowKeys.IsChecked == true);
             First.Clear();
             Second.Clear();
         });

@@ -857,8 +857,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
         else
         {
-            var route = _route!;
-            var remote = new RemoteViewModel(_devices.Images, _devices.Video, _sessionMode, SendAsync, () => route.IsDirect, _onUi);
+            var (route, isFar) = (_route!, _line == _net);
+            var remote = new RemoteViewModel(_devices.Images, _devices.Video, _sessionMode, SendAsync, () => route.IsDirect ? "Direct" : isFar ? "Via server" : "Same network", _onUi);
             remote.PropertyChanged += (_, _) =>
             {
                 ShowPermissions();

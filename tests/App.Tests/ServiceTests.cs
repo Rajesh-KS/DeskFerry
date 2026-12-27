@@ -3,7 +3,9 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Threading;
+using DeskFerry.Core;
 using DeskFerry.Core.Direct;
+using DeskFerry.Core.Lan;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using DeskFerry.Core.Session;
@@ -36,6 +38,13 @@ public class ServiceTests(ITestOutputHelper output)
         return desktop == 0;
     }
 
+    private static bool HasFirewallRule()
+    {
+        using var netsh = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("netsh.exe", $"advfirewall firewall show rule \"name={LockedAccess.FirewallRule}\"") { CreateNoWindow = true })!;
+        netsh.WaitForExit();
+        return netsh.ExitCode == 0;
+    }
+
     [Fact]
     public void The_service_shows_and_controls_the_lock_screen()
     {
@@ -65,6 +74,7 @@ public class ServiceTests(ITestOutputHelper output)
         Assert.Null(LockedAccess.InstalledId);
         Assert.False(Directory.Exists(LockedAccess.Folder));
         Assert.False(LockedAccess.CanCtrlAltDel);
+        Assert.False(HasFirewallRule());
         Assert.Empty(System.Diagnostics.Process.GetProcessesByName("DeskFerry"));
     }
 
@@ -78,6 +88,17 @@ public class ServiceTests(ITestOutputHelper output)
         output.WriteLine($"Installed with ID {id}, this process is in session {System.Diagnostics.Process.GetCurrentProcess().SessionId}");
         Assert.Equal(id, LockedAccess.InstalledId);
         Assert.True(LockedAccess.CanCtrlAltDel);
+        Assert.True(HasFirewallRule());
+        if (LanFinder.HasBroadcast)
+        {
+            // Without any server: the service answers for its ID in the network of this machine.
+            ServerAddress? near = null;
+            for (var tries = 0; near is null && tries < 30; tries++)
+                near = await new LanFinder().FindAsync(new DeviceId(uint.Parse(id.Replace(" ", ""))), TimeSpan.FromSeconds(1));
+            output.WriteLine($"Found in the network: {near?.Host}:{near?.Port}");
+            Assert.NotNull(near);
+        }
+
         var rights = new DirectoryInfo(LockedAccess.DataFolder).GetAccessControl();
         Assert.True(rights.AreAccessRulesProtected);
         Assert.Equal(2, rights.GetAccessRules(true, true, typeof(System.Security.Principal.SecurityIdentifier)).Count);

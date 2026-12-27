@@ -12,20 +12,19 @@ been checked by an expert, so do not rely on it for sensitive data.
 
 You need only `DeskFerry.exe` on both PCs.
 
-1. On one PC, press **Make this PC the server**, then **Copy server code**.
-2. Send the code to the other PC, paste it into DeskFerry there and press **Save**.
-3. Type the ID of one PC into the other and press Connect. Press Accept on the first PC.
-4. Type the one-time password that the first PC shows.
+1. Start it on both. If Windows asks about the firewall, allow **private networks**.
+2. Type the ID of one PC into the other and press Connect. Press Accept on the first PC.
+3. Type the one-time password that the first PC shows.
 
-This works for PCs in the same network. For other places, and for a server that is always on, see
-[docs/server-setup.md](docs/server-setup.md).
+PCs in the same network need nothing else, not even the internet. PCs in different networks need a server on the
+internet; one that costs nothing is in this repository, see [docs/server-setup.md](docs/server-setup.md).
 
 To reach your own PC while nobody is there, turn on "Unattended access" in its settings and choose an access
 password. It works while you are signed in to Windows on that PC.
 
 For the lock screen, signing in and administrator prompts, choose "Access while this PC is locked" in the settings.
 It installs a Windows service with an ID and a password of its own. The same window removes it completely.
-If you change the server or update DeskFerry, open that window and save it again.
+If you change the internet server or update DeskFerry, open that window and save it again.
 
 ## Build
 
@@ -36,15 +35,19 @@ Needs Windows 11 and the .NET 10 SDK.
     dotnet test tests/App.Tests/DeskFerry.App.Tests.csproj
     dotnet run --project src/App/DeskFerry.App.csproj
 
-The server and its tests also build on Linux.
+The server and its tests also build on Linux. The one for Cloudflare can run on your own computer:
+
+    cd cloud && npm install && npx wrangler dev
+    DESKFERRY_CLOUD=ws://127.0.0.1:8787 dotnet test ../tests/Server.Tests/DeskFerry.Server.Tests.csproj
 
 ## Layout
 
     src/Core     protocol, login, password check and encryption
     src/App      Windows app (WPF)
     src/Windows  screen, mouse, keyboard, clipboard, sound and service of Windows
-    src/Server   the server: IDs, connection setup and relay. The app contains it
+    src/Server   the server: connection setup and relay. The app contains it for its own network
     src/ServerProgram  the same server as a program of its own, for Linux
+    cloud/       the server for the internet, for the free plan of Cloudflare (TypeScript)
     tests/       tests
     docs/        design, protocol and server setup
 

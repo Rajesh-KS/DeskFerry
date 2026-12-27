@@ -1,10 +1,18 @@
-# DeskFerry protocol, version 4
+# DeskFerry protocol, version 5
 
 Early draft. It can change until the first release.
 
 ## Connection
 
-- TCP, default port 7443, with TLS 1.2 or 1.3. The app keeps one connection open.
+An app can use three kinds of servers. They speak the same messages:
+
+- the small one inside each app. It leads only to the PC that it runs on, for PCs in the same network;
+- the one on the web (folder `cloud`), for PCs in different networks;
+- the program for Linux, if someone wants to run a server for other networks himself.
+
+The first and the third:
+
+- TCP, default port 7443, with TLS 1.2 or 1.3.
 - All numbers are big endian.
 - Each message is one frame: `u32 length`, `u8 type`, `payload`. The length counts the type and the payload.
 - Largest payload: 1,024 bytes before login, 65,536 bytes after login.
@@ -14,16 +22,40 @@ A **server code** tells the app where the server is and which certificate to tru
 `host:port#fingerprint`. The fingerprint is the SHA-256 of the certificate (DER) in hex.
 Without `#fingerprint` the certificate must pass the normal check for that host name.
 
+The one on the web has an address like `wss://name/`. It uses a WebSocket. Each binary message is one frame:
+`u8 type`, `payload`. The texts `ping` and `pong` take the place of `Ping` and `Pong`, every 30 seconds; both
+sides treat a longer silence (75 and 90 seconds) as a lost connection.
+
+## IDs
+
+A PC calculates its ID from its public key and needs no server for it. For a choice *n* from 0 to 15:
+SHA-256 over the ASCII text `DeskFerry ID`, the byte *n* and the public key; the first 8 bytes as a number,
+modulo 900,000,000, plus 100,000,000. A PC starts with *n* = 0. On each server an ID belongs to the first key
+that uses it. If the server for other networks says that another key has the ID, the PC takes the next *n* and
+keeps it. An ID is not a secret and not a proof of who someone is; the password is.
+
+## Finding a PC in the same network
+
+All apps listen on UDP port 7444. To find an ID, an app sends 64 bytes to the broadcast address of each of its
+networks, several times within 0.7 seconds: `DFfindID`, 16 random bytes, `u32` ID, zero bytes. The PC with that
+ID answers with `DFhereme`, the same 16 bytes, the TCP port (`u16`) of the server inside its app and the
+SHA-256 of that server's certificate. The certificate is a new one after each start. Anyone in the network
+could answer with a lie. He then gets a connection, but he does not know the password, and the password check
+notices that.
+
+An app tries the same network first and the server for other networks after that.
+
 ## Login
 
-1. App sends `Hello` with the protocol version and its public key.
+1. App sends `Hello` with the protocol version, its ID and its public key.
 2. Server sends `Challenge`: 32 random bytes.
 3. App sends `Proof`: a signature over these bytes, one after the other:
-   - the ASCII text `DeskFerry login v1`
+   - the ASCII text `DeskFerry login v5`
    - the challenge
-   - SHA-256 of the server certificate that the app sees
+   - SHA-256 of the server certificate that the app sees, or on the web of the host name in small letters
+   - the ID (`u32`)
    - SHA-256 of the app's public key
-4. Server sends `Welcome` with the ID. A new key gets a new random ID; a known key keeps its ID.
+4. Server checks that the ID belongs to the key and that no other key has it, and sends `Welcome` with the ID.
 
 The key is ECDSA on P-256. The public key is a 91-byte SubjectPublicKeyInfo with an uncompressed
 point. The signature uses SHA-256 and is 64 bytes, `r` then `s` (IEEE P1363). Java and Android
@@ -39,7 +71,8 @@ The app sends `Ping` every 10 seconds. Both sides treat 30 seconds of silence as
 ## Sessions
 
 1. Controller sends `Connect`. It gets `ConnectPending`, or `ConnectFailed`.
-2. Host gets `Incoming` and sends `Answer`. No answer in 30 seconds means no.
+2. Host gets `Incoming` and sends `Answer`. No answer in 30 seconds means no. A host that is in a session over
+   another server answers "busy".
 3. After a yes, both get `SessionStarted`. After a no, the controller gets `ConnectFailed`.
 4. Both can send `Data`. The server passes it on unchanged and does not look inside.
 5. Either side sends `EndSession`; both get `SessionEnded`. The controller can also do this while waiting.
@@ -176,7 +209,8 @@ After the session is open, both PCs try to reach each other without the server. 
 
 **Public address.** An app sends a UDP datagram to the port of the server: `DFwhoami`, 16 random bytes and
 24 zero bytes. The server replies with `DFyouare`, the same 16 bytes, the address (16 bytes) and the port
-(`u16`) that it sees.
+(`u16`) that it sees. With a server on the web the app asks `stun.cloudflare.com` on port 3478 instead, with a
+Binding request (RFC 8489).
 
 **Keys.** HKDF-SHA256 without salt over the 32 bytes of the controller and the 32 bytes of the host from
 `DirectOffer`, info `DeskFerry direct v4`, 128 bytes: datagrams from the controller, datagrams from the
@@ -209,7 +243,7 @@ sends all later messages again through the server. There is no second attempt in
 
 | Type | Name | From | Payload |
 | --- | --- | --- | --- |
-| 1 | Hello | app | `u16` version (4), public key |
+| 1 | Hello | app | `u16` version (5), `u32` ID, public key |
 | 2 | Challenge | server | 32 bytes |
 | 3 | Proof | app | 64 bytes |
 | 4 | Welcome | server | `u32` ID |
@@ -222,13 +256,13 @@ sends all later messages again through the server. There is no second attempt in
 | 33 | ConnectPending | server | `u32` session, `u32` ID of the host |
 | 34 | ConnectFailed | server | `u32` ID of the host, `u8` reason |
 | 35 | Incoming | server | `u32` session, `u32` ID of the controller, `u8` mode, `u8` access, name |
-| 36 | Answer | host | `u32` session, `u8`: 0 no, 1 yes |
+| 36 | Answer | host | `u32` session, `u8`: 0 no, 1 yes, 2 busy |
 | 37 | SessionStarted | server | `u32` session, `u32` ID of the other PC, `u8` your role: 1 controller, 2 host |
 | 38 | EndSession | both | `u32` session |
 | 39 | SessionEnded | server | `u32` session, `u8` reason: 1 ended, 2 connection lost, 3 timed out |
 | 40 | Data | both | `u32` session, up to 65,532 bytes |
 
-Error codes: 1 malformed, 2 wrong version, 3 login failed, 4 too many, 5 replaced, 6 server problem.
+Error codes: 1 malformed, 2 wrong version, 3 login failed, 4 too many, 5 replaced, 6 server problem, 7 another key has the ID.
 
 ConnectFailed reasons: 1 offline or unknown ID, 2 busy, 3 declined, 4 timed out, 5 too many, 6 own ID.
 

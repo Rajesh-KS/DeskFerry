@@ -15,6 +15,7 @@ namespace DeskFerry.Windows;
 public static class LockedAccess
 {
     public const string ServiceName = "DeskFerry";
+    public const string FirewallRule = "DeskFerry (locked PC)";
     public const string ServiceArgument = "--service", HostArgument = "--locked-host";
     internal const string CtrlAltDelEvent = @"Global\DeskFerry.CtrlAltDel";
     private const string PolicyKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System", PolicyValue = "SoftwareSASGeneration";
@@ -89,6 +90,7 @@ public static class LockedAccess
         ChangeServiceConfig2(service.Value, 1, ref description);
         using (var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{ServiceName}", writable: true))
             key?.SetValue("Environment", new[] { $"DOTNET_BUNDLE_EXTRACT_BASE_DIR={RuntimeFolder}" }, RegistryValueKind.MultiString);
+        AllowInFirewall(true);
         if (!StartService(service.Value, 0, 0) && Marshal.GetLastWin32Error() != AlreadyRunning)
             throw new Win32Exception();
     }
@@ -111,6 +113,7 @@ public static class LockedAccess
         }
 
         AllowCtrlAltDel(false);
+        AllowInFirewall(false);
         for (var tries = 0; Directory.Exists(Folder); tries++)
         {
             try
@@ -121,6 +124,26 @@ public static class LockedAccess
             {
                 Thread.Sleep(250); // the program is just ending
             }
+        }
+    }
+
+    /// <summary>
+    /// Windows asks its user about the firewall for normal programs, but a service gets no question. PCs in the
+    /// same private network can then find this one. In public networks they still cannot.
+    /// </summary>
+    private static void AllowInFirewall(bool allow)
+    {
+        Netsh("delete", "rule", $"name={FirewallRule}");
+        if (allow)
+            Netsh("add", "rule", $"name={FirewallRule}", "dir=in", "action=allow", $"program={Program}", "profile=private,domain", "enable=yes");
+
+        static void Netsh(params string[] command)
+        {
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "netsh.exe")) { CreateNoWindow = true, UseShellExecute = false };
+            foreach (var word in (string[])["advfirewall", "firewall", .. command])
+                start.ArgumentList.Add(word);
+            using var netsh = Process.Start(start);
+            netsh?.WaitForExit(TimeSpan.FromSeconds(20)); // without the rule only the way inside the network is missing
         }
     }
 

@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -7,6 +8,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DeskFerry.Core.Direct;
+using DeskFerry.Core.Lan;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using DeskFerry.Core.Session;
@@ -38,23 +40,14 @@ public class ScreenTests
 
         using var folder = new TempFolder();
         await using var server = RelayServer.Start(new ServerOptions { DataFolder = folder.File("server"), Port = 0 });
-        await using var mine = Open(folder.File("a"));
-        await using var other = Open(folder.File("b"));
+        await using var mine = Open(folder.File("a"), 0);
+        await using var other = Open(folder.File("b"), 1);
 
         await mine.Model.StartAsync();
-        await mine.Until(m => m.IsEditingServer);
-        await mine.Expect("1-first-start", ["Which server should this PC use?", "Not connected", "Make this PC the server"], ["Try again", "Stop the server", "Copy server code"]);
-
-        // The server inside the app, and back.
-        await mine.Model.StartServerAsync();
-        await mine.Until(m => m.IsOnline);
-        await mine.Expect("1b-this-pc-is-the-server", ["This PC is the server", "Copy server code", "Stop the server", "Done", mine.Model.SharedCodes[0].Code], ["Which server should this PC use?", "Make this PC the server"]);
-        mine.Click("Copy server code");
-        await mine.Until(_ => Clipboard.GetText() == mine.Model.SharedCodes[0].Code);
-        mine.Model.EditServerCommand.Execute(null);
-        await mine.Expect("1c-server-is-ready", ["This PC is the server", "Ready to connect"], ["Copy server code", "Stop the server"]);
-        await mine.Model.StopServerAsync();
-        await mine.Expect("1d-stopped", ["Which server should this PC use?"], ["This PC is the server"]);
+        await mine.Until(m => m.LinkText == "This network only");
+        await mine.Expect("1-first-start", ["Ready to connect", mine.Model.MyId, "PCs in the same network can connect.", "Connect"], ["Try again", "Internet server, for PCs in different networks"]);
+        mine.Click("Copy ID");
+        await mine.Until(_ => Clipboard.GetText() == mine.Model.MyId);
 
         foreach (var app in new[] { mine, other })
         {
@@ -66,8 +59,8 @@ public class ScreenTests
         mine.Model.PartnerId = other.Model.MyId;
         await mine.Until(m => m.PartnerStatus == "Online");
         await mine.Expect("2-ready",
-            ["Ready to connect", mine.Model.MyId, mine.Model.Password, "Online", "Connect", "Server online", "Copy ID + password"],
-            ["Which server should this PC use?", "Accept", "Disconnect", "Cancel", "Enter password", "End-to-end encrypted"]);
+            ["Ready to connect", mine.Model.MyId, mine.Model.Password, "Online", "Connect", "This PC can connect with any PC that is online.", "Copy ID + password"],
+            ["PCs in the same network can connect.", "Accept", "Disconnect", "Cancel", "Enter password", "End-to-end encrypted"]);
 
         await mine.Model.ConnectAsync();
         await other.Until(m => m.Stage == Stage.Asked);
@@ -195,7 +188,10 @@ public class ScreenTests
 
         // The other pages, and a PC that opens with its access password.
         other.Model.Page = Page.Settings;
-        await other.Expect("16-settings", ["Unattended access", "Unattended access is off", "Turn on", "Access while this PC is locked", "Not installed", "Start DeskFerry when I sign in to Windows", "Name shown to others", "Received files are saved in"], ["This PC is protected", "Write it down before you turn it on. It is not shown again."]);
+        await other.Expect("16-settings", ["PCs in the same network can find this PC by its ID", "Unattended access", "Unattended access is off", "Turn on", "Access while this PC is locked", "Not installed", "Start DeskFerry when I sign in to Windows", "Name shown to others", "Received files are saved in"], ["This PC is protected", "Write it down before you turn it on. It is not shown again."]);
+        await other.Model.EditServer();
+        await other.Expect("16b-server", ["Use the server of DeskFerry again", "Change this only if you run a server yourself. Both PCs need the same one."], []);
+        await other.Model.EditServer();
         other.Model.Settings.SuggestCommand.Execute(null);
         await other.Expect("17-suggested-password", ["Write it down before you turn it on. It is not shown again."], []);
         var password = other.Model.Settings.Suggested;
@@ -274,10 +270,16 @@ public class ScreenTests
         }
     }
 
-    private static OpenApp Open(string folder)
+    /// <summary>A pretended network: both apps have the same address, so each has its own port.</summary>
+    private static readonly IPEndPoint[] Network = [new(IPAddress.Loopback, 27441), new(IPAddress.Loopback, 27442)];
+
+    private static OpenApp Open(string folder, int place)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup()), a => dispatcher.InvokeAsync(a).Task, serverPort: 0);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup())
+        {
+            Network = new LanFinder(Network[place].Port, Network),
+        }, a => dispatcher.InvokeAsync(a).Task);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,
