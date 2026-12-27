@@ -1,0 +1,543 @@
+<Window x:Class="DeskFerry.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskFerry" Width="1120" Height="720" MinWidth="880" MinHeight="520"
+        WindowStartupLocation="CenterScreen" UseLayoutRounding="True"
+        Background="#070B14" Foreground="#E8EEF9" FontFamily="Segoe UI" FontSize="14">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="ShowIf" />
+        </ResourceDictionary>
+    </Window.Resources>
+
+    <Grid Background="{StaticResource Background}">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="212" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Side bar -->
+        <Border Background="{StaticResource SideBar}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0" Padding="14,18">
+            <DockPanel>
+                <ContentControl DockPanel.Dock="Top" Foreground="{StaticResource Accent}" Focusable="False" Margin="8,0,0,20">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource LogoIcon}" Width="24" Height="24" />
+                        <TextBlock Text="DeskFerry" Margin="10,0,0,0" FontFamily="{StaticResource Display}" FontSize="19"
+                                   FontWeight="Bold" Foreground="{StaticResource Text}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </ContentControl>
+
+                <!-- Server status -->
+                <Border DockPanel.Dock="Bottom" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}"
+                        BorderThickness="1" CornerRadius="12" Padding="14">
+                    <StackPanel>
+                        <DockPanel>
+                            <Ellipse Width="9" Height="9" Margin="0,5,9,0" VerticalAlignment="Top">
+                                <Ellipse.Style>
+                                    <Style TargetType="Ellipse">
+                                        <Setter Property="Fill" Value="{StaticResource Amber}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsOnline}" Value="True">
+                                                <Setter Property="Fill" Value="{StaticResource Green}" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsStopped}" Value="True">
+                                                <Setter Property="Fill" Value="{StaticResource Red}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Ellipse.Style>
+                            </Ellipse>
+                            <TextBlock Text="{Binding LinkText}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap"
+                                       AutomationProperties.LiveSetting="Polite" />
+                        </DockPanel>
+                        <Button Content="Try again" Command="{Binding RetryCommand}" Style="{StaticResource Secondary}"
+                                Height="34" Margin="0,10,0,0" Visibility="{Binding IsStopped, Converter={StaticResource ShowIf}}" />
+                        <Button Content="Server code" Command="{Binding EditServerCommand}" Style="{StaticResource Secondary}"
+                                Height="34" Margin="0,10,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <StackPanel>
+                    <Button Style="{StaticResource Nav}" IsEnabled="True" Background="#10263A" BorderBrush="#1E5A70"
+                            Foreground="{StaticResource AccentText}" FontWeight="SemiBold" ToolTip="{x:Null}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource HomeIcon}" />
+                            <TextBlock Text="Home" Margin="12,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Nav}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource DevicesIcon}" />
+                            <TextBlock Text="My devices" Margin="12,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Nav}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource FilesIcon}" />
+                            <TextBlock Text="File transfer" Margin="12,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Nav}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource HistoryIcon}" />
+                            <TextBlock Text="Session history" Margin="12,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource Nav}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource ShieldIcon}" />
+                            <TextBlock Text="Security" Margin="12,0,0,0" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main area -->
+        <Border Grid.Column="1" Background="{StaticResource GridLines}">
+            <DockPanel Margin="24,20">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <Border DockPanel.Dock="Right" BorderThickness="1" CornerRadius="17" Height="34" Padding="14,0" VerticalAlignment="Center">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Background" Value="#1E1A10" />
+                                <Setter Property="BorderBrush" Value="#8A6A1F" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Stage}" Value="InSession">
+                                        <Setter Property="Background" Value="#0B1F1A" />
+                                        <Setter Property="BorderBrush" Value="#1F6B52" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Test build: messages only" />
+                                    <Setter Property="Foreground" Value="{StaticResource Amber}" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Stage}" Value="InSession">
+                                            <Setter Property="Text" Value="End-to-end encrypted" />
+                                            <Setter Property="Foreground" Value="#6EE7B7" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Border>
+                    <StackPanel>
+                        <TextBlock FontFamily="{StaticResource Display}" FontSize="25" FontWeight="Bold">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Not connected" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsOnline}" Value="True">
+                                            <Setter Property="Text" Value="Ready to connect" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Stage}" Value="Verifying">
+                                            <Setter Property="Text" Value="Almost connected" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Stage}" Value="InSession">
+                                            <Setter Property="Text" Value="Connected" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <TextBlock Style="{StaticResource Small}" Text="Only connect with people you know and trust." />
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Server code -->
+                <Border DockPanel.Dock="Top" Style="{StaticResource Card}" BorderBrush="#1E5A70" Margin="0,0,0,16"
+                        Visibility="{Binding IsEditingServer, Converter={StaticResource ShowIf}}">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Heading}" Text="Which server should this PC use?" />
+                        <TextBlock Style="{StaticResource Small}" Margin="0,4,0,12"
+                                   Text="Start the DeskFerry server and paste its server code here. Use the same code on both PCs." />
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="Save" Command="{Binding SaveServerCommand}"
+                                    Style="{StaticResource Primary}" Width="110" Margin="10,0,0,0" />
+                            <TextBox Text="{Binding ServerCode, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}"
+                                     Tag="address:7443#long-code" FontFamily="Consolas" AutomationProperties.Name="Server code">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Key="Return" Command="{Binding SaveServerCommand}" />
+                                </TextBox.InputBindings>
+                            </TextBox>
+                        </DockPanel>
+                        <TextBlock Text="{Binding ServerCodeError}" Foreground="{StaticResource Red}" TextWrapping="Wrap">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Margin" Value="0,8,0,0" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ServerCodeError}" Value="{x:Null}">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Border>
+
+                <!-- Someone wants to connect -->
+                <Border DockPanel.Dock="Top" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="16" Padding="20"
+                        Background="#10263A" Margin="0,0,0,16">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Stage}" Value="Asked">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                            <Button Content="Decline" Command="{Binding DeclineCommand}" Style="{StaticResource Secondary}" Width="110" />
+                            <Button Content="Accept" Command="{Binding AcceptCommand}" Style="{StaticResource Primary}" Width="110" Margin="10,0,0,0" />
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource Heading}" AutomationProperties.LiveSetting="Assertive"
+                                       Text="{Binding PeerId, StringFormat='{}{0} wants to connect'}" />
+                            <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0"
+                                       Text="Do you know this person? If not, press Decline. The request closes by itself after 30 seconds." />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <!-- What happened last -->
+                <Border DockPanel.Dock="Top" Background="{StaticResource Panel}" BorderBrush="#2B3B5C" BorderThickness="1" CornerRadius="12"
+                        Padding="16,11" Margin="0,0,0,16">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Notice}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="{Binding Notice}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                </Border>
+
+                <!-- The rest of the space: the two cards, or the session -->
+                <Grid>
+                    <!-- This PC, and the other PC -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ScrollViewer.Style>
+                            <Style TargetType="ScrollViewer">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Stage}" Value="Verifying">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Stage}" Value="InSession">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ScrollViewer.Style>
+                        <Grid VerticalAlignment="Top">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="16" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border Style="{StaticResource Card}" BorderBrush="#1E5A70">
+                                <DockPanel>
+                                    <UniformGrid DockPanel.Dock="Bottom" Rows="1" Margin="-5,14,-5,0">
+                                        <Button Click="CopyId" Margin="5,0" IsEnabled="{Binding IsOnline}" Style="{StaticResource Secondary}" Padding="8,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Style="{StaticResource Icon}" Data="{StaticResource CopyIcon}" />
+                                                <TextBlock x:Name="CopyIdText" Text="Copy ID" Margin="9,0,0,0" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Click="CopyIdAndPassword" Margin="5,0" IsEnabled="{Binding IsOnline}" Style="{StaticResource Secondary}"
+                                                BorderBrush="{StaticResource Accent}" Foreground="{StaticResource AccentText}" Padding="8,0">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path Style="{StaticResource Icon}" Data="{StaticResource CopyIcon}" />
+                                                <TextBlock x:Name="CopyBothText" Text="Copy ID + password" Margin="9,0,0,0" />
+                                            </StackPanel>
+                                        </Button>
+                                    </UniformGrid>
+                                    <StackPanel>
+                                        <TextBlock Style="{StaticResource Heading}" Text="This PC" />
+                                        <TextBlock Style="{StaticResource Small}" Text="Your ID" Margin="0,14,0,0" />
+                                        <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly" Margin="0,2,0,0">
+                                            <TextBlock Text="{Binding MyId}" FontFamily="{StaticResource Display}" FontSize="50"
+                                                       FontWeight="Bold" Foreground="#A5F3FC" AutomationProperties.Name="{Binding MyId, StringFormat='Your ID: {0}'}">
+                                                <TextBlock.Effect>
+                                                    <DropShadowEffect Color="#22D3EE" BlurRadius="22" ShadowDepth="0" Opacity="0.45" />
+                                                </TextBlock.Effect>
+                                            </TextBlock>
+                                        </Viewbox>
+                                        <Border Background="{StaticResource SideBar}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                                CornerRadius="12" Padding="14,10" Margin="0,10,0,0">
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource Square}" Margin="8,0,0,0" Command="{Binding NewPasswordCommand}"
+                                                        ToolTip="Make a new password" AutomationProperties.Name="Make a new password">
+                                                    <Path Style="{StaticResource Icon}" Data="{StaticResource RenewIcon}" HorizontalAlignment="Center" />
+                                                </Button>
+                                                <Button DockPanel.Dock="Right" Style="{StaticResource Square}" Margin="8,0,0,0" Command="{Binding HidePasswordCommand}"
+                                                        ToolTip="Hide or show the password" AutomationProperties.Name="Hide or show the password">
+                                                    <Path Style="{StaticResource Icon}" Data="{StaticResource EyeIcon}" HorizontalAlignment="Center" />
+                                                </Button>
+                                                <StackPanel>
+                                                    <TextBlock Style="{StaticResource Small}" Text="One-time password" />
+                                                    <TextBlock Text="{Binding ShownPassword}" FontFamily="Consolas" FontSize="25" FontWeight="Bold" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                        <TextBlock Style="{StaticResource Small}" Margin="0,10,0,0"
+                                                   Text="Give both to the person who should connect. You will be asked before anything happens." />
+                                    </StackPanel>
+                                </DockPanel>
+                            </Border>
+
+                            <Border Grid.Column="2" Style="{StaticResource Card}">
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Heading}" Text="Connect to a PC" />
+                                    <DockPanel Margin="0,14,0,6">
+                                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                            <Ellipse Width="8" Height="8" Margin="0,0,7,0" VerticalAlignment="Center">
+                                                <Ellipse.Style>
+                                                    <Style TargetType="Ellipse">
+                                                        <Setter Property="Fill" Value="{StaticResource Muted}" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding PartnerStatus}" Value="">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding PartnerStatus}" Value="Online">
+                                                                <Setter Property="Fill" Value="{StaticResource Green}" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Ellipse.Style>
+                                            </Ellipse>
+                                            <TextBlock Style="{StaticResource Small}" Text="{Binding PartnerStatus}" AutomationProperties.LiveSetting="Polite" />
+                                        </StackPanel>
+                                        <TextBlock Style="{StaticResource Small}" Text="Partner ID" />
+                                    </DockPanel>
+                                    <TextBox Text="{Binding PartnerId, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}"
+                                             Height="54" FontFamily="{StaticResource Display}" FontSize="26" MaxLength="20"
+                                             Tag="000 000 000" AutomationProperties.Name="Partner ID">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Return" Command="{Binding ConnectCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <Button Command="{Binding CheckCommand}" Style="{StaticResource Secondary}" Margin="0,12,0,0"
+                                            Content="Check online status" />
+                                    <Grid Margin="0,12,0,0">
+                                        <Button Command="{Binding ConnectCommand}" Height="48" FontSize="16">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource Primary}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Stage}" Value="Calling">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="Connect" Margin="0,0,10,0" VerticalAlignment="Center" />
+                                                <Path Style="{StaticResource Icon}" Data="{StaticResource ArrowIcon}" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Command="{Binding DisconnectCommand}" Height="48"
+                                                Content="{Binding PeerId}" ContentStringFormat="Waiting for {0}…  Cancel">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource Secondary}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Stage}" Value="Calling">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </Grid>
+                    </ScrollViewer>
+
+                    <!-- The host said yes: the password is next -->
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ScrollViewer.Style>
+                            <Style TargetType="ScrollViewer">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Stage}" Value="Verifying">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </ScrollViewer.Style>
+                        <Border Style="{StaticResource Card}" BorderBrush="#1E5A70" MaxWidth="600" VerticalAlignment="Top" Padding="28,24">
+                            <Grid>
+                                <!-- On the PC that gives access -->
+                                <StackPanel Visibility="{Binding IsHost, Converter={StaticResource ShowIf}}">
+                                    <TextBlock Style="{StaticResource Heading}" FontSize="21" Text="Tell them this password" />
+                                    <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0"
+                                               Text="{Binding PeerId, StringFormat='{}{0} can connect after typing it. Until then they see nothing.'}" />
+                                    <Border Background="{StaticResource SideBar}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                            CornerRadius="12" Padding="16,18" Margin="0,20">
+                                        <TextBlock Text="{Binding Password}" FontFamily="Consolas" FontSize="42" FontWeight="Bold" Foreground="#A5F3FC"
+                                                   HorizontalAlignment="Center" />
+                                    </Border>
+                                    <TextBlock Style="{StaticResource Small}" Margin="0,0,0,18"
+                                               Text="Tell it only to the person you accepted. If someone you do not know asks for it, press Cancel." />
+                                    <Button Content="Cancel" Command="{Binding DisconnectCommand}" Style="{StaticResource Secondary}" HorizontalAlignment="Left" Width="130" />
+                                </StackPanel>
+
+                                <!-- On the PC that connects -->
+                                <StackPanel>
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsHost}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <TextBlock Style="{StaticResource Heading}" FontSize="21" Text="Enter password" />
+                                    <TextBlock Style="{StaticResource Small}" Margin="0,4,0,18"
+                                               Text="{Binding PeerId, StringFormat='{}{0} accepted your request.'}" />
+                                    <UniformGrid Rows="1" Margin="0,0,0,20">
+                                        <StackPanel>
+                                            <Border Style="{StaticResource Step}" Background="#0B1F1A" BorderBrush="#1F6B52">
+                                                <ContentControl Foreground="{StaticResource Green}" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Path Style="{StaticResource Icon}" Data="{StaticResource CheckIcon}" Width="12" Height="12" />
+                                                </ContentControl>
+                                            </Border>
+                                            <TextBlock Style="{StaticResource StepText}" Text="PC found" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <Border Style="{StaticResource Step}" Background="#0B1F1A" BorderBrush="#1F6B52">
+                                                <ContentControl Foreground="{StaticResource Green}" Focusable="False" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                                    <Path Style="{StaticResource Icon}" Data="{StaticResource CheckIcon}" Width="12" Height="12" />
+                                                </ContentControl>
+                                            </Border>
+                                            <TextBlock Style="{StaticResource StepText}" Text="Accepted" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <Border Style="{StaticResource Step}" Background="{StaticResource Accent}" BorderBrush="{StaticResource Accent}">
+                                                <TextBlock Text="3" FontWeight="Bold" Foreground="#04121A" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock Style="{StaticResource StepText}" Foreground="{StaticResource Text}" Text="Password" />
+                                        </StackPanel>
+                                        <StackPanel>
+                                            <Border Style="{StaticResource Step}">
+                                                <TextBlock Text="4" Foreground="{StaticResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                            </Border>
+                                            <TextBlock Style="{StaticResource StepText}" Text="Secure link" />
+                                        </StackPanel>
+                                    </UniformGrid>
+                                    <TextBox x:Name="PasswordBox" Text="{Binding PasswordInput, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}"
+                                             Height="58" FontFamily="Consolas" FontSize="28" MaxLength="20" CharacterCasing="Upper"
+                                             Tag="XXXX XXXX" AutomationProperties.Name="Password">
+                                        <TextBox.InputBindings>
+                                            <KeyBinding Key="Return" Command="{Binding EnterPasswordCommand}" />
+                                        </TextBox.InputBindings>
+                                    </TextBox>
+                                    <TextBlock Text="{Binding PasswordError}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{StaticResource Red}" />
+                                                <Setter Property="Margin" Value="0,8,0,0" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding PasswordError}" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <TextBlock Style="{StaticResource Small}" Margin="0,10,0,0"
+                                               Text="Ask them for the one-time password on their screen. The password itself is never sent, and five wrong tries block the connection." />
+                                    <DockPanel Margin="0,20,0,0" LastChildFill="False">
+                                        <Button Content="Cancel" Command="{Binding DisconnectCommand}" Style="{StaticResource Secondary}" Width="130" />
+                                        <Button DockPanel.Dock="Right" Command="{Binding EnterPasswordCommand}" Width="170">
+                                            <Button.Style>
+                                                <Style TargetType="Button" BasedOn="{StaticResource Primary}">
+                                                    <Setter Property="Content" Value="Connect" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsCheckingPassword}" Value="True">
+                                                            <Setter Property="Content" Value="Checking…" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Button.Style>
+                                        </Button>
+                                    </DockPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </ScrollViewer>
+
+                    <!-- Session -->
+                    <Border x:Name="SessionCard" BorderBrush="#1E5A70">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Stage}" Value="InSession">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <DockPanel>
+                            <DockPanel DockPanel.Dock="Top">
+                                <Button DockPanel.Dock="Right" Content="Disconnect" Command="{Binding DisconnectCommand}" Style="{StaticResource Danger}" />
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource Heading}" Text="{Binding PeerId, StringFormat='{}{0} is connected'}" />
+                                    <TextBlock Style="{StaticResource Small}" Text="Only these two PCs can read the messages. Seeing the screen comes in a later version." />
+                                </StackPanel>
+                            </DockPanel>
+                            <DockPanel DockPanel.Dock="Bottom">
+                                <Button DockPanel.Dock="Right" Content="Send" Command="{Binding SendCommand}" Style="{StaticResource Primary}"
+                                        Width="110" Margin="10,0,0,0" />
+                                <TextBox Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}"
+                                         MaxLength="2000" Tag="Write a test message" AutomationProperties.Name="Test message">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Return" Command="{Binding SendCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                            </DockPanel>
+                            <Border Background="{StaticResource SideBar}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                                    CornerRadius="12" Margin="0,16,0,12">
+                                <ScrollViewer x:Name="MessageScroll" VerticalScrollBarVisibility="Auto" Padding="14">
+                                    <ItemsControl ItemsSource="{Binding Messages}" Focusable="False">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border x:Name="Bubble" CornerRadius="12" Padding="13,9" Margin="0,0,60,8"
+                                                        HorizontalAlignment="Left" Background="#16213A">
+                                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                                </Border>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding IsMine}" Value="True">
+                                                        <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Right" />
+                                                        <Setter TargetName="Bubble" Property="Background" Value="#0E4A5C" />
+                                                        <Setter TargetName="Bubble" Property="Margin" Value="60,0,0,8" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Border>
+                        </DockPanel>
+                    </Border>
+                </Grid>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

@@ -1,0 +1,587 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.CompilerServices;
+using System.Text;
+using DeskFerry.Core;
+using DeskFerry.Core.Client;
+using DeskFerry.Core.Protocol;
+using DeskFerry.Core.Security;
+
+namespace DeskFerry.App;
+
+public enum Stage
+{
+    Idle,
+
+    /// <summary>This PC asked to connect and waits for the other one.</summary>
+    Calling,
+
+    /// <summary>Someone wants to connect to this PC.</summary>
+    Asked,
+
+    /// <summary>The host said yes. Nothing is sent or shown until the password is right.</summary>
+    Verifying,
+
+    /// <summary>The password was right. Data is encrypted from PC to PC.</summary>
+    InSession,
+}
+
+public sealed record ChatLine(string Text, bool IsMine);
+
+/// <summary>
+/// Everything the main window shows and does, without any window code.
+/// All members are used on the UI thread; <paramref name="onUi"/> brings network events there.
+/// </summary>
+public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
+{
+    public const int MaxMessage = 2000;
+    private const int MaxLines = 500;
+
+    /// <summary>First byte of the decrypted data. Documented in docs/protocol.md.</summary>
+    private const byte ChatText = 1;
+
+    private readonly DeviceKey _key;
+    private readonly AppSettings _settings;
+    private readonly Func<Action, Task> _onUi;
+    private readonly TimeSpan _passwordTime;
+    private readonly PasswordGuard _guard = new(TimeProvider.System);
+    private readonly Command[] _commands;
+
+    private ServerClient? _client;
+    private CancellationTokenSource _stop = new();
+    private Task _running = Task.CompletedTask;
+    private Task _restarting = Task.CompletedTask;
+    private volatile uint _session;
+    private volatile SecureSession? _secure;
+    private DeviceId _me;
+    private DeviceId _peer;
+    private bool _accepted;
+
+    public MainViewModel(DeviceKey key, AppSettings settings, Func<Action, Task> onUi, TimeSpan? passwordTime = null)
+    {
+        _passwordTime = passwordTime ?? TimeSpan.FromMinutes(5);
+        _key = key;
+        _settings = settings;
+        _onUi = onUi;
+        _commands =
+        [
+            SaveServerCommand = new Command(SaveServerAsync),
+            EditServerCommand = new Command(EditServer),
+            RetryCommand = new Command(RestartAsync, () => _link.State == LinkState.Stopped),
+            CheckCommand = new Command(CheckPartnerAsync, () => IsOnline && DeviceId.TryParse(PartnerId, out _)),
+            ConnectCommand = new Command(ConnectAsync, () => CanConnect && DeviceId.TryParse(PartnerId, out _)),
+            AcceptCommand = new Command(AcceptAsync, () => Stage == Stage.Asked),
+            DeclineCommand = new Command(DeclineAsync, () => Stage == Stage.Asked),
+            NewPasswordCommand = new Command(NewPassword),
+            HidePasswordCommand = new Command(HidePassword),
+            EnterPasswordCommand = new Command(EnterPasswordAsync, () => CanEnterPassword && !string.IsNullOrWhiteSpace(PasswordInput)),
+            DisconnectCommand = new Command(DisconnectAsync, () => Stage is Stage.Calling or Stage.Verifying or Stage.InSession),
+            SendCommand = new Command(SendAsync, () => Stage == Stage.InSession && Draft.Trim().Length is > 0 and <= MaxMessage),
+        ];
+        _guard.Changed += () => _ = _onUi(() =>
+        {
+            Changed(nameof(Password));
+            Changed(nameof(ShownPassword));
+        });
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public Command SaveServerCommand { get; }
+    public Command EditServerCommand { get; }
+    public Command RetryCommand { get; }
+    public Command CheckCommand { get; }
+    public Command ConnectCommand { get; }
+    public Command AcceptCommand { get; }
+    public Command DeclineCommand { get; }
+    public Command NewPasswordCommand { get; }
+    public Command HidePasswordCommand { get; }
+    public Command EnterPasswordCommand { get; }
+    public Command DisconnectCommand { get; }
+    public Command SendCommand { get; }
+
+    // Server
+
+    public string ServerCode { get => field; set => Set(ref field, value); } = "";
+    public string? ServerCodeError { get => field; private set => Set(ref field, value); }
+    public bool IsEditingServer { get => field; private set => Set(ref field, value); }
+    public bool CanCancelEditing => _settings.ServerCode is not null;
+
+    private LinkChanged _link = new(LinkState.Connecting);
+    public bool IsOnline => _link.State == LinkState.Online;
+    public bool IsStopped => _link.State == LinkState.Stopped;
+    public string LinkText => _link switch
+    {
+        { State: LinkState.Online } => "Server online",
+        { State: LinkState.Connecting } => "Connecting to the server…",
+        { Problem: LinkProblem.Unreachable } => "Cannot reach the server. Trying again…",
+        { Problem: LinkProblem.Lost } => "Lost the server. Trying again…",
+        { Problem: LinkProblem.TooMany } => "The server is limiting this network. Trying again…",
+        { Problem: LinkProblem.ServerProblem } => "The server has a problem. Trying again…",
+        { Problem: LinkProblem.NotTrusted } => "This is not the server in your server code. Check the code.",
+        { Problem: LinkProblem.WrongVersion } => "The app and the server have different versions.",
+        { Problem: LinkProblem.Replaced } => "DeskFerry is already open with this ID somewhere else.",
+        { Problem: LinkProblem.LoginFailed } => "The server refused this PC.",
+        _ => "Not connected.",
+    };
+
+    // This PC
+
+    public string MyId { get => field; private set => Set(ref field, value); } = "--- --- ---";
+
+    /// <summary>The one-time password. Whoever this PC accepts must type it.</summary>
+    public string Password => OneTimePassword.Format(_guard.Password);
+    public string ShownPassword => IsPasswordHidden ? "•••• ••••" : Password;
+    public bool IsPasswordHidden { get => field; private set => Set(ref field, value); }
+    public string IdAndPassword => $"DeskFerry ID: {MyId}\nPassword: {Password}";
+
+    // The other PC
+
+    public string PartnerId
+    {
+        get => field;
+        set
+        {
+            if (!Set(ref field, value))
+                return;
+            PartnerStatus = "";
+            if (DeviceId.TryParse(value, out _))
+                _ = CheckPartnerAsync();
+        }
+    } = "";
+
+    /// <summary>Online, Offline, Try again later, or empty.</summary>
+    public string PartnerStatus { get => field; private set => Set(ref field, value); } = "";
+
+    // Session
+
+    public Stage Stage { get => field; private set => Set(ref field, value); }
+    public string PeerId { get => field; private set => Set(ref field, value); } = "";
+
+    /// <summary>True if the other PC connects to this one.</summary>
+    public bool IsHost { get => field; private set => Set(ref field, value); }
+
+    public string PasswordInput { get => field; set => Set(ref field, value); } = "";
+    public string PasswordError { get => field; private set => Set(ref field, value); } = "";
+    public bool IsCheckingPassword { get => field; private set => Set(ref field, value); }
+    private bool CanEnterPassword => Stage == Stage.Verifying && !IsHost && !IsCheckingPassword;
+
+    public ObservableCollection<ChatLine> Messages { get; } = [];
+    public string Draft { get => field; set => Set(ref field, value); } = "";
+
+    /// <summary>One sentence about the last thing that happened, or empty.</summary>
+    public string Notice { get => field; private set => Set(ref field, value); } = "";
+
+    public async Task StartAsync()
+    {
+        ServerCode = _settings.ServerCode ?? "";
+        IsEditingServer = _settings.ServerCode is null;
+        await RestartAsync();
+    }
+
+    public async Task SaveServerAsync()
+    {
+        if (!ServerAddress.TryParse(ServerCode, out var address))
+        {
+            ServerCodeError = "This is not a server code. It looks like address:7443#long-code.";
+            return;
+        }
+
+        try
+        {
+            _settings.SaveServerCode(address.ToString());
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            ServerCodeError = $"Could not save: {e.Message}";
+            return;
+        }
+
+        ServerCodeError = null;
+        ServerCode = address.ToString();
+        IsEditingServer = false;
+        await RestartAsync();
+    }
+
+    public Task EditServer()
+    {
+        if (IsEditingServer && !CanCancelEditing)
+            return Task.CompletedTask;
+        ServerCode = _settings.ServerCode ?? "";
+        ServerCodeError = null;
+        IsEditingServer = !IsEditingServer;
+        return Task.CompletedTask;
+    }
+
+    public async Task CheckPartnerAsync()
+    {
+        if (_client is null || !IsOnline || !DeviceId.TryParse(PartnerId, out var id))
+            return;
+        var answer = await _client.CheckAsync(id);
+        await _onUi(() =>
+        {
+            if (DeviceId.TryParse(PartnerId, out var now) && now == id) // not typed over in the meantime
+                PartnerStatus = answer switch
+                {
+                    Availability.Online => "Online",
+                    Availability.Offline => "Offline",
+                    _ => "Try again later",
+                };
+        });
+    }
+
+    /// <summary>Cancelled so quickly that the server's answer to the request is still on its way.</summary>
+    private bool Cancelled { get => field; set => Set(ref field, value); }
+
+    private bool CanConnect => IsOnline && Stage == Stage.Idle && !Cancelled;
+
+    public async Task ConnectAsync()
+    {
+        if (_client is null || !CanConnect || !DeviceId.TryParse(PartnerId, out var id))
+            return;
+        _session = 0;
+        Notice = "";
+        _peer = id;
+        PeerId = id.ToString();
+        Stage = Stage.Calling;
+        await _client.SendAsync(new Connect(id)); // if the link is gone, the link event resets the stage
+    }
+
+    public Task AcceptAsync()
+    {
+        if (Stage != Stage.Asked)
+            return Task.CompletedTask;
+        _accepted = true;
+        return SendAsync(new Answer(_session, true));
+    }
+
+    public Task DeclineAsync()
+    {
+        if (Stage != Stage.Asked)
+            return Task.CompletedTask;
+        Stage = Stage.Idle;
+        return SendAsync(new Answer(_session, false));
+    }
+
+    /// <summary>Also lifts a block after wrong passwords.</summary>
+    private Task NewPassword()
+    {
+        _guard.Renew();
+        return Task.CompletedTask;
+    }
+
+    private Task HidePassword()
+    {
+        IsPasswordHidden = !IsPasswordHidden;
+        Changed(nameof(ShownPassword));
+        return Task.CompletedTask;
+    }
+
+    public async Task EnterPasswordAsync()
+    {
+        if (!CanEnterPassword || _secure is not { } secure)
+            return;
+        if (!OneTimePassword.TryRead(PasswordInput, out var password))
+        {
+            PasswordError = "The password has 8 letters and numbers. 0, O, 1 and I are never used.";
+            return;
+        }
+
+        PasswordError = "";
+        IsCheckingPassword = true;
+        await Task.Run(() => secure.TryPasswordAsync(password)); // a moment of heavy mathematics
+    }
+
+    /// <summary>Ends the session, or cancels the request if the other PC has not answered yet.</summary>
+    public async Task DisconnectAsync()
+    {
+        if (Stage is not (Stage.Calling or Stage.Verifying or Stage.InSession))
+            return;
+        if (Stage == Stage.Verifying && IsHost)
+            _guard.Renew(); // it may have been told to the wrong person
+        Cancelled = _session == 0;
+        if (Cancelled)
+            BecomeIdle("");
+        else
+            await EndAsync(Stage == Stage.Calling ? "" : "The session has ended.");
+    }
+
+    public async Task SendAsync()
+    {
+        var text = Draft.Trim();
+        if (Stage != Stage.InSession || text.Length is 0 or > MaxMessage)
+            return;
+        Draft = "";
+        AddLine(new ChatLine(text, IsMine: true));
+        if (_secure is { } secure)
+            await secure.SendAsync([ChatText, .. Encoding.UTF8.GetBytes(text)]);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        await _running;
+    }
+
+    private async Task EndAsync(string notice)
+    {
+        var session = _session;
+        BecomeIdle(notice);
+        await SendAsync(new EndSession(session));
+    }
+
+    /// <summary>Every way out of a session goes through here.</summary>
+    private void BecomeIdle(string notice)
+    {
+        _secure?.Close();
+        _secure = null;
+        PasswordInput = "";
+        PasswordError = "";
+        IsCheckingPassword = false;
+        Notice = notice;
+        Stage = Stage.Idle;
+    }
+
+    private async Task SendAsync(Message message)
+    {
+        if (_client is not null)
+            await _client.SendAsync(message);
+    }
+
+    /// <summary>One restart at a time, or two connections with the same key would fight.</summary>
+    private Task RestartAsync() => _restarting = RestartAfterAsync(_restarting);
+
+    private async Task RestartAfterAsync(Task previous)
+    {
+        await previous;
+        await _stop.CancelAsync();
+        await _running;
+        SetLink(new LinkChanged(LinkState.Connecting));
+        if (!ServerAddress.TryParse(_settings.ServerCode, out var address))
+        {
+            IsEditingServer = true;
+            return;
+        }
+
+        _stop = new CancellationTokenSource();
+        _client = new ServerClient(address, _key, ReceiveAsync);
+        _running = RunAsync(_client, _stop.Token);
+    }
+
+    private async Task RunAsync(ServerClient client, CancellationToken stop)
+    {
+        try
+        {
+            await Task.Run(() => client.RunAsync(stop), CancellationToken.None); // keep the network off the UI thread
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            // A mistake in the app itself. Show it instead of waiting forever.
+            await _onUi(() =>
+            {
+                SetLink(new LinkChanged(LinkState.Stopped));
+                Notice = $"Unexpected error: {e.Message}";
+            });
+        }
+    }
+
+    /// <summary>Events arrive one at a time. Decryption happens here, before the UI thread is used.</summary>
+    private async Task ReceiveAsync(ClientEvent e)
+    {
+        if (e is not Received { Message: Data data })
+        {
+            await _onUi(() => Handle(e));
+            return;
+        }
+
+        if (_secure is not { } secure || data.Session != _session)
+            return;
+        try
+        {
+            if (await secure.ReceiveAsync(data.Bytes) is { } result)
+                await _onUi(() => Handle(secure, result));
+        }
+        catch (TamperedException)
+        {
+            await _onUi(() =>
+            {
+                if (secure == _secure)
+                    _ = EndAsync("The session was closed because data was changed or lost on the way.");
+            });
+        }
+    }
+
+    private void Handle(SecureSession secure, SecureEvent e)
+    {
+        if (secure != _secure)
+            return;
+        switch (e)
+        {
+            case Opened:
+                Messages.Clear();
+                Draft = "";
+                PasswordInput = "";
+                IsCheckingPassword = false;
+                Notice = "";
+                Stage = Stage.InSession;
+                break;
+            case WrongPassword { TriesLeft: 0 }:
+                _ = EndAsync(IsHost
+                    ? $"{PasswordGuard.MaxTries} wrong passwords. New requests are blocked for {PasswordGuard.BlockTime.TotalMinutes} minutes. Make a new password to allow them now."
+                    : "Too many wrong passwords. The other PC refuses requests for a while.");
+                break;
+            case WrongPassword wrong when IsHost:
+                Notice = $"{PeerId} typed a wrong password. {wrong.TriesLeft} tries left.";
+                break;
+            case WrongPassword wrong:
+                IsCheckingPassword = false;
+                PasswordInput = "";
+                PasswordError = $"Wrong password. {wrong.TriesLeft} tries left.";
+                break;
+            case Plain { Bytes: [ChatText, .. var bytes] }:
+                var text = Encoding.UTF8.GetString(bytes);
+                AddLine(new ChatLine(text.Length > MaxMessage ? text[..MaxMessage] : text, IsMine: false));
+                break;
+        }
+    }
+
+    private void Handle(ClientEvent e)
+    {
+        switch (e)
+        {
+            case LinkChanged link:
+                SetLink(link);
+                break;
+            case Received { Message: ConnectPending pending } when Cancelled:
+                Cancelled = false;
+                _ = SendAsync(new EndSession(pending.Session));
+                break;
+            case Received { Message: ConnectPending pending }:
+                _session = pending.Session;
+                break;
+            case Received { Message: ConnectFailed failed }:
+                Cancelled = false;
+                if (Stage != Stage.Calling)
+                    break;
+                BecomeIdle(Explain(failed));
+                break;
+            case Received { Message: Incoming incoming } when _guard.IsBlocked:
+                Notice = $"Refused a request from {incoming.Controller}: requests are blocked after {PasswordGuard.MaxTries} wrong passwords. Make a new password to allow them now.";
+                _ = SendAsync(new Answer(incoming.Session, false));
+                break;
+            case Received { Message: Incoming incoming } when Stage is not (Stage.Idle or Stage.Calling):
+                _ = SendAsync(new Answer(incoming.Session, false)); // a proper server does not ask now
+                break;
+            case Received { Message: Incoming incoming }:
+                _session = incoming.Session;
+                _accepted = false;
+                _peer = incoming.Controller;
+                PeerId = incoming.Controller.ToString();
+                Notice = "";
+                Stage = Stage.Asked;
+                break;
+            // The user of this PC decides, not the server: no session without Accept or Connect.
+            case Received { Message: SessionStarted started } when started.Session != _session
+                || !(Stage == Stage.Calling || Stage == Stage.Asked && _accepted):
+                _ = SendAsync(new EndSession(started.Session));
+                break;
+            case Received { Message: SessionStarted }:
+                StartPasswordCheck();
+                break;
+            case Received { Message: SessionEnded ended } when ended.Session == _session:
+                if (Stage != Stage.Idle)
+                    BecomeIdle(Explain(ended));
+                _session = 0;
+                break;
+        }
+    }
+
+    private void StartPasswordCheck()
+    {
+        // Both sides use what they know themselves, so a lie of the server makes the check fail.
+        IsHost = Stage == Stage.Asked;
+        var session = _session;
+        ValueTask<bool> Carry(byte[] bytes) => _client!.SendAsync(new Data(session, bytes));
+        var secure = IsHost
+            ? SecureSession.ForHost(new SessionContext(session, Controller: _peer, Host: _me), _guard, Carry)
+            : SecureSession.ForController(new SessionContext(session, Controller: _me, Host: _peer), Carry);
+        _secure = secure;
+        Notice = "";
+        Stage = Stage.Verifying;
+        _ = EndIfNoPasswordAsync(secure);
+    }
+
+    private async Task EndIfNoPasswordAsync(SecureSession secure)
+    {
+        await Task.Delay(_passwordTime);
+        await _onUi(() =>
+        {
+            if (secure == _secure && Stage == Stage.Verifying)
+                _ = EndAsync("The password was not entered in time.");
+        });
+    }
+
+    private void SetLink(LinkChanged link)
+    {
+        if (link.State != LinkState.Online && Stage != Stage.Idle)
+            BecomeIdle("The connection to the server was lost.");
+
+        if (link.State != LinkState.Online)
+            Cancelled = false;
+        _link = link;
+        if (link.Id is { } id)
+        {
+            _me = id;
+            MyId = id.ToString();
+        }
+        else
+            PartnerStatus = "";
+        Changed(nameof(IsOnline));
+        Changed(nameof(IsStopped));
+        Changed(nameof(LinkText));
+        if (IsOnline)
+            _ = CheckPartnerAsync();
+    }
+
+    private void AddLine(ChatLine line)
+    {
+        Messages.Add(line);
+        if (Messages.Count > MaxLines)
+            Messages.RemoveAt(0);
+    }
+
+    private static string Explain(ConnectFailed failed) => failed.Reason switch
+    {
+        ConnectFailure.Offline => $"{failed.Target} is offline or does not exist.",
+        ConnectFailure.Busy => $"{failed.Target} is busy.",
+        ConnectFailure.Declined => $"{failed.Target} declined.",
+        ConnectFailure.TimedOut => $"{failed.Target} did not answer.",
+        ConnectFailure.OwnId => "That is the ID of this PC.",
+        _ => "Too many attempts. Wait a minute and try again.",
+    };
+
+    private string Explain(SessionEnded ended) => (ended.Reason, Stage) switch
+    {
+        (EndReason.TimedOut, _) => $"You did not answer {PeerId} in time.",
+        (EndReason.ConnectionLost, _) => $"{PeerId} lost its connection.",
+        (_, Stage.Asked) => $"{PeerId} cancelled the request.",
+        _ => "The session has ended.",
+    };
+
+    private bool Set<T>(ref T field, T value, [CallerMemberName] string name = "")
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return false;
+        field = value;
+        Changed(name);
+        return true;
+    }
+
+    private void Changed(string name)
+    {
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        foreach (var command in _commands ?? [])
+            command.Refresh();
+    }
+}
