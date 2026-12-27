@@ -36,11 +36,14 @@ public sealed record EncodedFrame(byte Monitor, int Width, int Height, IReadOnly
             throw new ProtocolException("Not a possible screen size.");
 
         var parts = new (ScreenRect, byte[])[r.U16()];
+        var pixels = 0L;
         for (var i = 0; i < parts.Length; i++)
         {
             var rect = new ScreenRect(r.U16(), r.U16(), r.U16(), r.U16());
             if (rect.Width == 0 || rect.Height == 0 || rect.X + rect.Width > width || rect.Y + rect.Height > height)
                 throw new ProtocolException("A part outside the screen.");
+            if ((pixels += rect.Width * rect.Height) > width * height)
+                throw new ProtocolException("The parts overlap.");
             var length = r.U32();
             parts[i] = (rect, length <= bytes.Length ? r.Bytes((int)length) : throw new ProtocolException("A part is too long."));
         }

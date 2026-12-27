@@ -82,6 +82,7 @@ public class ScreenTests
     [InlineData("01012C00C80001" + "0100000000400040" + "00000000")] // sticks out on the right
     [InlineData("01012C00C80001" + "0000000000000040" + "00000000")] // empty part
     [InlineData("01012C00C80001" + "0000000000400040" + "FFFFFFFF")] // length beyond the end
+    [InlineData("01000100010002" + "0000000000010001" + "00000000" + "0000000000010001" + "00000000")] // same place twice
     [InlineData("01012C00C80000" + "00")] // something after the end
     public void A_broken_frame_is_refused(string hex)
     {
