@@ -165,20 +165,62 @@
                 <Border DockPanel.Dock="Top" Style="{StaticResource Card}" BorderBrush="#1E5A70" Margin="0,0,0,16"
                         Visibility="{Binding IsEditingServer, Converter={StaticResource ShowIf}}">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource Heading}" Text="Which server should this PC use?" />
-                        <TextBlock Style="{StaticResource Small}" Margin="0,4,0,12"
-                                   Text="Start the DeskFerry server and paste its server code here. Use the same code on both PCs." />
-                        <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="Save" Command="{Binding SaveServerCommand}"
-                                    Style="{StaticResource Primary}" Width="110" Margin="10,0,0,0" />
-                            <TextBox Text="{Binding ServerCode, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}"
-                                     Tag="address:7443#long-code" FontFamily="Consolas" AutomationProperties.Name="Server code">
-                                <TextBox.InputBindings>
-                                    <KeyBinding Key="Return" Command="{Binding SaveServerCommand}" />
-                                </TextBox.InputBindings>
-                            </TextBox>
-                        </DockPanel>
-                        <TextBlock Text="{Binding ServerCodeError}" Foreground="{StaticResource Red}" TextWrapping="Wrap">
+                        <!-- Another PC or computer is the server -->
+                        <StackPanel Visibility="{Binding NeedsServer, Converter={StaticResource ShowIf}}">
+                            <TextBlock Style="{StaticResource Heading}" Text="Which server should this PC use?" />
+                            <TextBlock Style="{StaticResource Small}" Margin="0,4,0,12"
+                                       Text="Both PCs need the same server. If the other PC already has one, paste its server code here." />
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="Save" Command="{Binding SaveServerCommand}"
+                                        Style="{StaticResource Primary}" Width="110" Margin="10,0,0,0" />
+                                <TextBox Text="{Binding ServerCode, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}"
+                                         Tag="address:7443#long-code" FontFamily="Consolas" AutomationProperties.Name="Server code">
+                                    <TextBox.InputBindings>
+                                        <KeyBinding Key="Return" Command="{Binding SaveServerCommand}" />
+                                    </TextBox.InputBindings>
+                                </TextBox>
+                            </DockPanel>
+                            <DockPanel Margin="0,12,0,0">
+                                <Button DockPanel.Dock="Right" Content="Make this PC the server" Command="{Binding StartServerCommand}"
+                                        Style="{StaticResource Secondary}" Padding="16,0" Margin="10,0,0,0" />
+                                <TextBlock Style="{StaticResource Small}" VerticalAlignment="Center"
+                                           Text="No server yet? Then this PC can be the server, and you give its code to the other PC." />
+                            </DockPanel>
+                        </StackPanel>
+
+                        <!-- This PC is the server -->
+                        <StackPanel Visibility="{Binding IsServer, Converter={StaticResource ShowIf}}">
+                            <TextBlock Style="{StaticResource Heading}" Text="This PC is the server" />
+                            <TextBlock Style="{StaticResource Small}" Margin="0,4,0,4"
+                                       Text="Copy the server code and send it to the other PC. Its user pastes it into DeskFerry once." />
+                            <ItemsControl ItemsSource="{Binding SharedCodes}" Focusable="False">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <DockPanel Margin="0,8,0,0">
+                                            <Button DockPanel.Dock="Right" Click="CopyServerCode" Style="{StaticResource Secondary}" Width="190" Margin="10,0,0,0">
+                                                <TextBlock Text="Copy server code" />
+                                            </Button>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Style="{StaticResource Small}" Text="{Binding Network}" />
+                                                <TextBlock Text="{Binding Code}" FontFamily="Consolas" TextTrimming="CharacterEllipsis" ToolTip="{Binding Code}" />
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="This PC is not in a network, so no other PC can reach it now." Foreground="{StaticResource Amber}" TextWrapping="Wrap" Margin="0,8,0,0"
+                                       Visibility="{Binding HasNoNetwork, Converter={StaticResource ShowIf}}" />
+                            <TextBlock Style="{StaticResource Small}" Margin="0,12,0,0"
+                                       Text="It works for PCs in the same network. If Windows asks about the firewall, allow private networks. From other places it works only if your router passes port 7443 on to this PC." />
+                            <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0"
+                                       Text="Keep DeskFerry running, for example with &quot;Start DeskFerry when I sign in to Windows&quot; in the settings. While it is closed or this PC is off or asleep, nobody can connect." />
+                            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                <Button Content="Done" Command="{Binding EditServerCommand}" Style="{StaticResource Primary}" Width="110" Margin="0,0,10,0" />
+                                <Button Content="Stop the server" Command="{Binding StopServerCommand}" Style="{StaticResource Secondary}" Padding="16,0" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <TextBlock Text="{Binding ServerCodeError}" Foreground="{StaticResource Red}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
                                     <Setter Property="Margin" Value="0,8,0,0" />

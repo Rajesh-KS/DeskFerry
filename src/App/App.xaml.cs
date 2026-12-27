@@ -73,9 +73,11 @@ public partial class App : Application
         window.Closed += (_, _) => Shutdown();
         ThreadPool.RegisterWaitForSingleObject(_showAgain, (_, _) => Dispatcher.InvokeAsync(window.ShowAgain), null, Timeout.Infinite, executeOnlyOnce: false);
         ShowTrayIcon(window);
-        if (!e.Args.Contains(WindowsStartup.InBackground) || settings.Now.ServerCode is null)
+        if (!e.Args.Contains(WindowsStartup.InBackground))
             window.Show();
         await model.StartAsync();
+        if (model.IsEditingServer)
+            window.ShowAgain(); // it needs its user: there is no server, or the one in this app did not start
     }
 
     protected override void OnExit(ExitEventArgs e)

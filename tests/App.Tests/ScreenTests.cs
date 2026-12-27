@@ -43,7 +43,18 @@ public class ScreenTests
 
         await mine.Model.StartAsync();
         await mine.Until(m => m.IsEditingServer);
-        await mine.Expect("1-first-start", ["Which server should this PC use?", "Not connected"], ["Try again"]);
+        await mine.Expect("1-first-start", ["Which server should this PC use?", "Not connected", "Make this PC the server"], ["Try again", "Stop the server", "Copy server code"]);
+
+        // The server inside the app, and back.
+        await mine.Model.StartServerAsync();
+        await mine.Until(m => m.IsOnline);
+        await mine.Expect("1b-this-pc-is-the-server", ["This PC is the server", "Copy server code", "Stop the server", "Done", mine.Model.SharedCodes[0].Code], ["Which server should this PC use?", "Make this PC the server"]);
+        mine.Click("Copy server code");
+        await mine.Until(_ => Clipboard.GetText() == mine.Model.SharedCodes[0].Code);
+        mine.Model.EditServerCommand.Execute(null);
+        await mine.Expect("1c-server-is-ready", ["This PC is the server", "Ready to connect"], ["Copy server code", "Stop the server"]);
+        await mine.Model.StopServerAsync();
+        await mine.Expect("1d-stopped", ["Which server should this PC use?"], ["This PC is the server"]);
 
         foreach (var app in new[] { mine, other })
         {
@@ -249,6 +260,12 @@ public class ScreenTests
                 Assert.False(texts.Contains(text), $"{picture}: \"{text}\" should be hidden.");
         }
 
+        public void Click(string text)
+        {
+            var button = All((DependencyObject)Window.Content).OfType<Button>().First(b => b.IsVisible && Texts(b).Contains(text));
+            button.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        }
+
         public async ValueTask DisposeAsync()
         {
             await Model.DisposeAsync();
@@ -260,7 +277,7 @@ public class ScreenTests
     private static OpenApp Open(string folder)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup()), a => dispatcher.InvokeAsync(a).Task);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup()), a => dispatcher.InvokeAsync(a).Task, serverPort: 0);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,
@@ -269,12 +286,13 @@ public class ScreenTests
         return new OpenApp(model, window);
     }
 
-    private static IEnumerable<string> Texts(DependencyObject parent)
+    private static IEnumerable<string> Texts(DependencyObject parent) => All(parent).OfType<TextBlock>().Where(t => t.IsVisible).Select(t => t.Text);
+
+    private static IEnumerable<DependencyObject> All(DependencyObject parent)
     {
-        if (parent is TextBlock { IsVisible: true } block)
-            yield return block.Text;
+        yield return parent;
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-            foreach (var text in Texts(VisualTreeHelper.GetChild(parent, i)))
-                yield return text;
+            foreach (var child in All(VisualTreeHelper.GetChild(parent, i)))
+                yield return child;
     }
 }

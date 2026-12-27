@@ -47,7 +47,7 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        runtime: [linux-x64, linux-arm64, win-x64]
+        runtime: [linux-x64, linux-arm64] # on Windows the server is in the app
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -57,7 +57,7 @@ jobs:
         run: dotnet test tests/Core.Tests/DeskFerry.Core.Tests.csproj -c Release
       - if: matrix.runtime == 'linux-x64'
         run: dotnet test tests/Server.Tests/DeskFerry.Server.Tests.csproj -c Release
-      - run: dotnet publish src/Server/DeskFerry.Server.csproj -c Release -r ${{ matrix.runtime }} --self-contained -p:PublishSingleFile=true -o publish
+      - run: dotnet publish src/ServerProgram/DeskFerry.ServerProgram.csproj -c Release -r ${{ matrix.runtime }} --self-contained -p:PublishSingleFile=true -o publish
       - if: matrix.runtime == 'linux-x64'
         name: Start the published server
         run: |
@@ -66,8 +66,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: DeskFerry-server-${{ matrix.runtime }}
-          path: |
-            publish/DeskFerry.Server
-            publish/DeskFerry.Server.exe
+          path: publish/DeskFerry.Server
           if-no-files-found: error
           retention-days: 7

@@ -1,4 +1,3 @@
-using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -55,8 +54,8 @@ await using (server)
     Console.WriteLine("\nServer code for the app, over the internet (put the public address of this computer in it):");
     Console.WriteLine($"  PUBLIC-ADDRESS:{server.Port}#{server.Fingerprint}");
     Console.WriteLine("Server code for PCs on the same network:");
-    foreach (var address in LocalAddresses())
-        Console.WriteLine($"  {address}:{server.Port}#{server.Fingerprint}");
+    foreach (var network in LocalNetwork.Now())
+        Console.WriteLine($"  {network.Address}:{server.Port}#{server.Fingerprint}");
     Console.WriteLine("\nRunning. Press Ctrl+C to stop.");
 
     var stop = new TaskCompletionSource();
@@ -73,9 +72,3 @@ await using (server)
 }
 
 return 0;
-
-static IEnumerable<string> LocalAddresses() => NetworkInterface.GetAllNetworkInterfaces()
-    .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-    .SelectMany(n => n.GetIPProperties().UnicastAddresses)
-    .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
-    .Select(a => a.Address.ToString());

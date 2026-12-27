@@ -19,6 +19,8 @@ There will never be a hidden mode. When someone is connected, the host always se
   Then the two PCs know the internet address of each other.
 - QUIC is not used, because .NET supports it only on newer Windows versions.
 - `src/Core` has no Windows code, so that an Android app can use the same protocol.
+- The server is also inside the app, so that two people need only one program. It runs only after its user
+  pressed "Make this PC the server", and it is the same code as the server for Linux.
 
 ## Security rules
 
@@ -57,5 +59,6 @@ All phases are built. Nobody has tested them on many PCs yet.
 | 8 | Direct connection (UDP) |
 | 9 | Access to your own PC, settings, device list |
 | 10 | Windows service: lock screen, UAC, Ctrl+Alt+Del |
+| 11 | The server inside the app |
 
 Android comes next.

@@ -78,8 +78,10 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private Access _access = Access.Ask;
     private string? _savedSecret; // the stretched access password of the PC that we connect to
     private readonly OwnAccess _ownAccess;
+    private readonly OwnServer _ownServer;
 
-    public MainViewModel(DeviceKey key, AppSettings settings, AppDevices devices, Func<Action, Task> onUi, TimeSpan? passwordTime = null)
+    public MainViewModel(DeviceKey key, AppSettings settings, AppDevices devices, Func<Action, Task> onUi, TimeSpan? passwordTime = null,
+        int serverPort = ServerAddress.DefaultPort)
     {
         _passwordTime = passwordTime ?? TimeSpan.FromMinutes(5);
         _key = key;
@@ -88,12 +90,16 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         _history = new SessionHistory(settings.Folder);
         _onUi = onUi;
         _ownAccess = new OwnAccess(settings, devices.Secrets);
+        _ownServer = new OwnServer(Path.Combine(settings.Folder, "server"), serverPort);
+        _ownServer.NetworkChanged += () => _ = _onUi(ShowServer);
         Settings = new SettingsViewModel(settings, devices, _ownAccess, () => IsOnline ? _me : null);
         Devices = new DevicesViewModel(settings, CheckAsync, ConnectAsync);
         _commands =
         [
             SaveServerCommand = new Command(SaveServerAsync),
             EditServerCommand = new Command(EditServer),
+            StartServerCommand = new Command(StartServerAsync, () => !IsStartingServer),
+            StopServerCommand = new Command(StopServerAsync, () => IsServer),
             SaveDeviceCommand = new Command(SaveDevice, () => CanSaveDevice),
             RetryCommand = new Command(RestartAsync, () => _link.State == LinkState.Stopped),
             CheckCommand = new Command(CheckPartnerAsync, () => IsOnline && DeviceId.TryParse(PartnerId, out _)),
@@ -120,6 +126,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public Command SaveDeviceCommand { get; }
     public Command SaveServerCommand { get; }
     public Command EditServerCommand { get; }
+    public Command StartServerCommand { get; }
+    public Command StopServerCommand { get; }
     public Command RetryCommand { get; }
     public Command CheckCommand { get; }
     public Command ConnectCommand { get; }
@@ -149,17 +157,31 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     // Server
 
+    /// <summary>What the user types or pastes.</summary>
     public string ServerCode { get => field; set => Set(ref field, value); } = "";
     public string? ServerCodeError { get => field; private set => Set(ref field, value); }
     public bool IsEditingServer { get => field; private set => Set(ref field, value); }
-    public bool CanCancelEditing => _settings.Now.ServerCode is not null;
+    public bool CanCancelEditing => _settings.Now is { RunsServer: true } or { ServerCode: not null };
+
+    /// <summary>The server that this PC connects to. Not for other PCs: here it can be an address that means "this PC".</summary>
+    public string UsedServerCode => (_settings.Now.RunsServer ? _ownServer.Code : _settings.Now.ServerCode) ?? "";
+    public string ServerText => _settings.Now.RunsServer ? "This PC" : UsedServerCode;
+
+    /// <summary>The server inside this app is running.</summary>
+    public bool IsServer { get => field; private set => Set(ref field, value); }
+    public bool NeedsServer => !IsServer;
+    public bool IsStartingServer { get => field; private set => Set(ref field, value); }
+
+    /// <summary>The server codes for the other PCs, while this PC is the server.</summary>
+    public IReadOnlyList<SharedCode> SharedCodes { get => field; private set => Set(ref field, value); } = [];
+    public bool HasNoNetwork => IsServer && SharedCodes.Count == 0;
 
     private LinkChanged _link = new(LinkState.Connecting);
     public bool IsOnline => _link.State == LinkState.Online;
     public bool IsStopped => _link.State == LinkState.Stopped;
     public string LinkText => _link switch
     {
-        { State: LinkState.Online } => "Server online",
+        { State: LinkState.Online } => IsServer ? "This PC is the server" : "Server online",
         { State: LinkState.Connecting } => "Connecting to the server…",
         { Problem: LinkProblem.Unreachable } => "Cannot reach the server. Trying again…",
         { Problem: LinkProblem.Lost } => "Lost the server. Trying again…",
@@ -169,7 +191,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         { Problem: LinkProblem.WrongVersion } => "The app and the server have different versions.",
         { Problem: LinkProblem.Replaced } => "DeskFerry is already open with this ID somewhere else.",
         { Problem: LinkProblem.LoginFailed } => "The server refused this PC.",
-        _ => "Not connected.",
+        _ => _settings.Now.RunsServer ? "The server on this PC is not running." : "Not connected.",
     };
 
     // This PC
@@ -314,7 +336,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public async Task StartAsync()
     {
         ServerCode = _settings.Now.ServerCode ?? "";
-        IsEditingServer = _settings.Now.ServerCode is null;
+        IsEditingServer = !CanCancelEditing;
         await RestartAsync();
     }
 
@@ -326,20 +348,74 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             return;
         }
 
-        try
-        {
-            _settings.Change(s => s with { ServerCode = address.ToString() });
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            ServerCodeError = $"Could not save: {e.Message}";
+        if (!SaveServer(s => s with { ServerCode = address.ToString(), RunsServer = false }))
             return;
-        }
-
         ServerCodeError = null;
         ServerCode = address.ToString();
         IsEditingServer = false;
         await RestartAsync();
+    }
+
+    /// <summary>This PC becomes the server for itself and for everyone who gets its code.</summary>
+    public async Task StartServerAsync()
+    {
+        if (IsStartingServer || !SaveServer(s => s with { RunsServer = true }))
+            return;
+        IsStartingServer = true;
+        ServerCodeError = null;
+        try
+        {
+            await RestartAsync();
+            if (_ownServer.IsRunning)
+            {
+                if (!Settings.KeepsRunning)
+                    Settings.KeepsRunning = true; // closing the window would cut off the others
+                IsEditingServer = true; // the code to give away
+            }
+            else
+            {
+                SaveServer(s => s with { RunsServer = false });
+                await RestartAsync(); // back to the server used before, if there is one
+            }
+        }
+        finally
+        {
+            IsStartingServer = false;
+        }
+    }
+
+    /// <summary>Its key and the IDs are kept, for the next time.</summary>
+    public async Task StopServerAsync()
+    {
+        if (!SaveServer(s => s with { RunsServer = false }))
+            return;
+        ServerCodeError = null;
+        ServerCode = _settings.Now.ServerCode ?? "";
+        await RestartAsync();
+    }
+
+    private bool SaveServer(Func<SettingsContent, SettingsContent> change)
+    {
+        try
+        {
+            _settings.Change(change);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            ServerCodeError = $"Could not save: {e.Message}";
+            return false;
+        }
+    }
+
+    private void ShowServer()
+    {
+        IsServer = _ownServer.IsRunning;
+        SharedCodes = _ownServer.Shared;
+        Changed(nameof(NeedsServer));
+        Changed(nameof(HasNoNetwork));
+        Changed(nameof(ServerText));
+        Changed(nameof(LinkText));
     }
 
     public Task EditServer()
@@ -557,6 +633,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     {
         await _stop.CancelAsync();
         await _running;
+        await _ownServer.StopAsync();
     }
 
     private async Task EndAsync(string notice)
@@ -620,7 +697,20 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         await _stop.CancelAsync();
         await _running;
         SetLink(new LinkChanged(LinkState.Connecting));
-        if (!ServerAddress.TryParse(_settings.Now.ServerCode, out var address))
+        string? problem = null;
+        if (_settings.Now.RunsServer)
+            ServerCodeError = problem = await _ownServer.StartAsync();
+        else
+            await _ownServer.StopAsync();
+        ShowServer();
+        if (problem is not null)
+        {
+            IsEditingServer = true;
+            SetLink(new LinkChanged(LinkState.Stopped));
+            return;
+        }
+
+        if (!ServerAddress.TryParse(UsedServerCode, out var address))
         {
             IsEditingServer = true;
             return;

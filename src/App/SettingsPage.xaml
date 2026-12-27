@@ -95,7 +95,7 @@
                         <Button DockPanel.Dock="Right" Content="Change" Command="{Binding EditServerCommand}" Style="{StaticResource Secondary}" Width="90" Margin="10,0,0,0" />
                         <StackPanel>
                             <TextBlock Style="{StaticResource Small}" Text="Server" />
-                            <TextBlock Text="{Binding ServerCode}" TextTrimming="CharacterEllipsis" FontFamily="Consolas" />
+                            <TextBlock Text="{Binding ServerText}" TextTrimming="CharacterEllipsis" FontFamily="Consolas" />
                         </StackPanel>
                     </DockPanel>
                 </StackPanel>

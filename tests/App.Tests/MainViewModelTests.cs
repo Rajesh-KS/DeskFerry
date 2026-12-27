@@ -608,7 +608,7 @@ public class MainViewModelTests : IAsyncLifetime
         await home.App.Settings.TurnOnAsync();
         mine.App.Devices.Items[0].ConnectCommand.Execute(null);
         await mine.Until(a => a.PasswordError.Contains("Wrong password"), "the question for the new password");
-        Assert.False(mine.App.Devices.Items[0].HasSavedPassword);
+        await mine.Until(a => !a.Devices.Items[0].HasSavedPassword, "the old password to be forgotten");
     }
 
     [Fact]

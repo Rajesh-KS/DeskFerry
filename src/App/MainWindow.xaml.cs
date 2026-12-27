@@ -147,6 +147,12 @@ public partial class MainWindow : Window
 
     private void CopyIdAndPassword(object sender, RoutedEventArgs e) => Copy(_model.IdAndPassword, CopyBothText, "Copy ID + password");
 
+    private void CopyServerCode(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: SharedCode shared, Content: TextBlock label })
+            Copy(shared.Code, label, "Copy server code");
+    }
+
     private static async void Copy(string text, TextBlock label, string normal)
     {
         try

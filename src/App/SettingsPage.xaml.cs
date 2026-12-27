@@ -62,7 +62,7 @@ public partial class SettingsPage : UserControl
         {
             using var setup = Process.Start(new ProcessStartInfo(Environment.ProcessPath!)
             {
-                UseShellExecute = true, Verb = "runas", ArgumentList = { Program.SetupArgument, model.ServerCode },
+                UseShellExecute = true, Verb = "runas", ArgumentList = { Program.SetupArgument, model.UsedServerCode },
             });
             if (setup is not null)
                 await setup.WaitForExitAsync();

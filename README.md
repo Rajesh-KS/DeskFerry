@@ -10,10 +10,15 @@ been checked by an expert, so do not rely on it for sensitive data.
 
 ## Try it
 
-1. Start a server: see [docs/server-setup.md](docs/server-setup.md).
-2. Start DeskFerry on two PCs and paste the same server code into both.
+You need only `DeskFerry.exe` on both PCs.
+
+1. On one PC, press **Make this PC the server**, then **Copy server code**.
+2. Send the code to the other PC, paste it into DeskFerry there and press **Save**.
 3. Type the ID of one PC into the other and press Connect. Press Accept on the first PC.
 4. Type the one-time password that the first PC shows.
+
+This works for PCs in the same network. For other places, and for a server that is always on, see
+[docs/server-setup.md](docs/server-setup.md).
 
 To reach your own PC while nobody is there, turn on "Unattended access" in its settings and choose an access
 password. It works while you are signed in to Windows on that PC.
@@ -38,7 +43,8 @@ The server and its tests also build on Linux.
     src/Core     protocol, login, password check and encryption
     src/App      Windows app (WPF)
     src/Windows  screen, mouse, keyboard, clipboard, sound and service of Windows
-    src/Server   IDs, connection setup and relay server
+    src/Server   the server: IDs, connection setup and relay. The app contains it
+    src/ServerProgram  the same server as a program of its own, for Linux
     tests/       tests
     docs/        design, protocol and server setup
 

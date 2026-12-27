@@ -1,24 +1,37 @@
 # Running a DeskFerry server
 
-Both PCs need the same server. It gives out IDs and passes the data on. It needs no .NET
-installation; the program contains everything.
+Both PCs need the same server. It gives out IDs and passes the data on. It cannot read screens, files or chat.
 
-Get the server from the latest CI run: **Actions**, pick a run, then **Artifacts**.
-
-| Computer | Artifact |
+| Where | What you need |
 | --- | --- |
-| Windows PC | `DeskFerry-server-win-x64` |
-| Linux, Intel or AMD | `DeskFerry-server-linux-x64` |
-| Linux, ARM | `DeskFerry-server-linux-arm64` |
+| On one of your Windows PCs | Nothing more: the server is inside DeskFerry |
+| On a Linux computer that is always on | `DeskFerry-server-linux-x64` (Intel or AMD) or `DeskFerry-server-linux-arm64` |
 
-## Try it on your own network
+Both come from the latest CI run: **Actions**, pick a run, then **Artifacts**. Neither needs .NET.
 
-1. Unzip the Windows artifact and start `DeskFerry.Server.exe`.
-2. When Windows asks about the firewall, allow **private networks**.
-3. Copy the server code under "PCs on the same network".
-4. Paste it into DeskFerry on both PCs.
+## On a Windows PC, inside DeskFerry
 
-This works only while both PCs are on this network.
+1. Press **Make this PC the server**. When Windows asks about the firewall, allow **private networks**.
+2. Press **Copy server code** and send the code to the user of the other PC.
+3. There: paste it under "Which server should this PC use?" and press **Save**.
+
+To see the code again, press **Server code** at the bottom left.
+
+- The server runs as long as DeskFerry does. DeskFerry then stays next to the clock when you close its window.
+  While the PC is off or asleep, or its user is signed out, the other PCs cannot connect to each other.
+- If the router gives the PC another address, the old code stops working. Send the new one.
+- **Stop the server** keeps the key and the IDs, so that the same code works again later.
+- The key is in `%LOCALAPPDATA%\DeskFerry\server`. Never share that folder.
+- Another server on the same PC uses the same port. Close it first.
+
+### From other places
+
+The code works only where the other PC can reach this one. For the internet there are two ways:
+
+- **Tailscale** (or another private network) on both PCs. Use the server code that is shown for it.
+- **Your router** passes TCP and UDP port 7443 on to this PC. In the server code, replace the address before
+  `:7443` with the public address of your router. This cannot work if your internet provider does not give you
+  a public address of your own, which is common.
 
 ## Over the internet, on a Linux VM
 
@@ -73,7 +86,7 @@ The Ubuntu images of Oracle Cloud have a second firewall inside the VM. Open the
 
 ## Good to know
 
-- Back up the data folder. `server.pfx` is the server's secret key: never share it or put it on GitHub.
+- Back up the data folder (`/var/lib/deskferry` above). `server.pfx` is the server's secret key: never share it or put it on GitHub.
   Without this folder every PC gets a new ID and needs a new server code.
 - The log shows IDs going online and offline. It does not contain internet addresses or messages.
 - Limits per internet address: 20 connections, 10 new IDs an hour, 120 status checks and

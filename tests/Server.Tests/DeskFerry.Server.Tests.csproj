@@ -10,5 +10,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Server\DeskFerry.Server.csproj" />
+    <ProjectReference Include="..\..\src\ServerProgram\DeskFerry.ServerProgram.csproj" />
   </ItemGroup>
 </Project>
