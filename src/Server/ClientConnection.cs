@@ -96,16 +96,22 @@ internal sealed class ClientConnection(RelayServer server, Socket socket, string
             await frames.WriteAsync(new Challenge(nonce).Encode(), ct);
             if (await Next() is not Proof proof)
                 return ErrorCode.Malformed;
-            if (!LoginProof.Verify(hello.PublicKey, nonce, Convert.FromHexString(server.Fingerprint), proof.Signature))
+            var id = hello.Id;
+            if (!id.BelongsTo(hello.PublicKey) || !LoginProof.Verify(hello.PublicKey, id, nonce, Convert.FromHexString(server.Fingerprint), proof.Signature))
                 return ErrorCode.LoginFailed;
 
-            if (server.Registry.Find(hello.PublicKey) is not { } id)
+            if (server.Registry.IsOwner(id, hello.PublicKey) is not { } isOwner)
             {
+                isOwner = true;
                 if (!server.NewDevices.TryTake(address))
                     return ErrorCode.TooMany;
                 try
                 {
-                    id = server.Registry.Register(hello.PublicKey);
+                    server.Registry.Register(id, hello.PublicKey);
+                }
+                catch (InvalidOperationException)
+                {
+                    isOwner = false; // the other one was faster
                 }
                 catch (IOException)
                 {
@@ -115,7 +121,7 @@ internal sealed class ClientConnection(RelayServer server, Socket socket, string
             }
 
             Id = id;
-            return null;
+            return isOwner ? null : ErrorCode.IdTaken;
         }
         catch (ProtocolException)
         {
@@ -215,7 +221,7 @@ internal sealed class ClientConnection(RelayServer server, Socket socket, string
                 server.Hub.Connect(this, connect);
                 break;
             case Answer answer:
-                server.Hub.Answer(this, answer.Session, answer.Accept);
+                server.Hub.Answer(this, answer.Session, answer.Kind);
                 break;
             case EndSession end:
                 server.Hub.End(this, end.Session);

@@ -2,8 +2,15 @@ namespace DeskFerry.Server;
 
 public sealed record ServerOptions
 {
-    /// <summary>Holds the certificate and the list of device IDs. Back this folder up.</summary>
-    public string DataFolder { get; init; } = "data";
+    /// <summary>
+    /// Holds the certificate and the list of device IDs. Back this folder up. Null keeps nothing: the server
+    /// then has another certificate each time, which is fine for the one inside the app.
+    /// </summary>
+    public string? DataFolder { get; init; } = "data";
+
+    /// <summary>For the server inside the app: it leads only to this device.</summary>
+    public (Core.DeviceId Id, byte[] PublicKey)? Owner { get; init; }
+
     public int Port { get; init; } = Core.ServerAddress.DefaultPort;
 
     public int MaxConnections { get; init; } = 1000;

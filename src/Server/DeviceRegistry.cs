@@ -1,35 +1,36 @@
-using System.Security.Cryptography;
 using System.Text;
 using DeskFerry.Core;
 
 namespace DeskFerry.Server;
 
 /// <summary>
-/// Remembers which ID belongs to which device key. A text file with one line per device:
+/// Remembers which key an ID belongs to: the first one that used it. A text file with one line per ID:
 /// <c>ID base64-public-key</c>. Lines are only ever added.
 /// </summary>
 public sealed class DeviceRegistry : IDisposable
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, DeviceId> _byKey = [];
-    private readonly HashSet<DeviceId> _used = [];
-    private readonly FileStream _file;
+    private readonly Dictionary<DeviceId, string> _owners = [];
+    private readonly FileStream? _file;
 
-    private DeviceRegistry(FileStream file) => _file = file;
+    private DeviceRegistry(FileStream? file) => _file = file;
 
-    public int Count { get { lock (_lock) return _byKey.Count; } }
+    public int Count { get { lock (_lock) return _owners.Count; } }
 
     /// <summary>Damaged lines found while opening. They stay in the file but are not used.</summary>
     public int SkippedLines { get; private set; }
 
+    /// <param name="path">Null to keep everything only in memory.</param>
     /// <exception cref="IOException">The file is in use by another server, or cannot be opened.</exception>
-    public static DeviceRegistry Open(string path)
+    public static DeviceRegistry Open(string? path)
     {
+        if (path is null)
+            return new DeviceRegistry(null);
         var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, bufferSize: 0);
         try
         {
             var registry = new DeviceRegistry(file);
-            registry.Load();
+            registry.Load(file);
             return registry;
         }
         catch
@@ -39,48 +40,51 @@ public sealed class DeviceRegistry : IDisposable
         }
     }
 
-    public DeviceId? Find(byte[] publicKey)
+    /// <summary>Null if nobody has the ID yet.</summary>
+    public bool? IsOwner(DeviceId id, byte[] publicKey)
     {
         lock (_lock)
-            return _byKey.TryGetValue(Convert.ToBase64String(publicKey), out var id) ? id : null;
+            return _owners.TryGetValue(id, out var owner) ? owner == Convert.ToBase64String(publicKey) : null;
     }
 
-    /// <summary>Returns the device's ID, making a new one if needed. A new ID is on disk before this returns.</summary>
-    public DeviceId Register(byte[] publicKey)
+    /// <summary>The ID belongs to this key from now on. It is on disk before this returns.</summary>
+    /// <exception cref="InvalidOperationException">Another key has it.</exception>
+    public void Register(DeviceId id, byte[] publicKey)
     {
         lock (_lock)
         {
             var key = Convert.ToBase64String(publicKey);
-            if (_byKey.TryGetValue(key, out var id))
-                return id;
-
-            do
-                id = new DeviceId((uint)RandomNumberGenerator.GetInt32((int)DeviceId.Min, (int)DeviceId.Max + 1));
-            while (_used.Contains(id));
-
-            var end = _file.Length;
-            try
+            if (_owners.TryGetValue(id, out var owner))
             {
-                _file.Write(Encoding.ASCII.GetBytes($"{id.Value} {key}\n"));
-                _file.Flush(flushToDisk: true);
-            }
-            catch
-            {
-                _file.SetLength(end); // for example a full disk: do not leave half a line
-                throw;
+                if (owner != key)
+                    throw new InvalidOperationException("Another key has this ID.");
+                return;
             }
 
-            _byKey.Add(key, id);
-            _used.Add(id);
-            return id;
+            if (_file is not null)
+            {
+                var end = _file.Length;
+                try
+                {
+                    _file.Write(Encoding.ASCII.GetBytes($"{id.Value} {key}\n"));
+                    _file.Flush(flushToDisk: true);
+                }
+                catch
+                {
+                    _file.SetLength(end); // for example a full disk: do not leave half a line
+                    throw;
+                }
+            }
+
+            _owners.Add(id, key);
         }
     }
 
-    public void Dispose() => _file.Dispose();
+    public void Dispose() => _file?.Dispose();
 
-    private void Load()
+    private void Load(FileStream file)
     {
-        var text = new StreamReader(_file, Encoding.ASCII).ReadToEnd();
+        var text = new StreamReader(file, Encoding.ASCII).ReadToEnd();
         foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = line.Trim().Split(' ');
@@ -88,18 +92,12 @@ public sealed class DeviceRegistry : IDisposable
                 || !DeviceId.TryParse(parts[0], out var id)
                 || !Convert.TryFromBase64String(parts[1], new byte[parts[1].Length], out var size)
                 || size != 91
-                || _used.Contains(id)
-                || !_byKey.TryAdd(parts[1], id))
-            {
+                || !_owners.TryAdd(id, parts[1]))
                 SkippedLines++;
-                continue;
-            }
-
-            _used.Add(id);
         }
 
         // Keep a line that a crash cut off separate from the next one.
         if (text.Length > 0 && text[^1] != '\n')
-            _file.Write("\n"u8);
+            file.Write("\n"u8);
     }
 }

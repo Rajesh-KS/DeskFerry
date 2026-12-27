@@ -24,6 +24,29 @@ public class UdpTests
     }
 
     [Fact]
+    public void A_public_server_can_tell_the_address_too()
+    {
+        // Values of RFC 5769, 2.2 and 2.3: the same transaction, answered over IPv4 and IPv6.
+        var number = Convert.FromHexString("B7E7A701BC34D686FA87DFAE");
+        var question = Stun.Ask(number);
+        Assert.Equal("000100002112A442B7E7A701BC34D686FA87DFAE", Convert.ToHexString(question));
+        const string attribute4 = "002000080001A147E112A643", attribute6 = "002000140002A1470113A9FAA5D3F179BC25F4B5BED2B9D9";
+        const string unknownFirst = "8022000B7465737420766563746F7220";
+        Assert.Equal(new IPEndPoint(IPAddress.Parse("192.0.2.1"), 32853), Stun.Read(Reply(unknownFirst + attribute4), number));
+        Assert.Equal(new IPEndPoint(IPAddress.Parse("2001:db8:1234:5678:11:2233:4455:6677"), 32853), Stun.Read(Reply(attribute6), number));
+
+        Assert.Null(Stun.Read(Reply(attribute4), new byte[12])); // for another question
+        Assert.Null(Stun.Read(Reply(attribute4)[..^1], number));
+        Assert.Null(Stun.Read(Reply("0020FFFF0001"), number));
+        Assert.Null(Stun.Read(Reply("00200002" + "0001"), number));
+        Assert.Null(Stun.Read(Reply(unknownFirst), number));
+        Assert.Null(Stun.Read(question, number));
+        Assert.Null(Stun.Read([], number));
+
+        static byte[] Reply(string attributes) => Convert.FromHexString($"0101{attributes.Length / 2:X4}2112A442B7E7A701BC34D686FA87DFAE{attributes}");
+    }
+
+    [Fact]
     public async Task A_link_works_over_real_sockets()
     {
         var (keyA, keyB) = (RandomNumberGenerator.GetBytes(32), RandomNumberGenerator.GetBytes(32));

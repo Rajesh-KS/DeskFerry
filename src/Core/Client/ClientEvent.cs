@@ -28,6 +28,9 @@ public enum LinkProblem
 
     /// <summary>The same device key logged in somewhere else.</summary>
     Replaced,
+
+    /// <summary>Another PC has the ID.</summary>
+    IdTaken,
 }
 
 public abstract record ClientEvent;
@@ -48,4 +51,11 @@ public sealed record ClientOptions
 
     public TimeSpan FirstRetry { get; init; } = TimeSpan.FromSeconds(1);
     public TimeSpan LongestRetry { get; init; } = TimeSpan.FromSeconds(30);
+
+    // A server on the web sleeps while nobody talks to it, and answers these pings asleep.
+    public TimeSpan WebPingEvery { get; init; } = TimeSpan.FromSeconds(30);
+    public TimeSpan WebSilenceLimit { get; init; } = TimeSpan.FromSeconds(75);
+
+    /// <summary>Stop at the first problem instead of trying again.</summary>
+    public bool Once { get; init; }
 }

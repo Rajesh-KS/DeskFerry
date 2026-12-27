@@ -13,8 +13,8 @@ public class DeviceKeyTests
         var loaded = DeviceKey.Import(key.Export());
         Assert.Equal(key.PublicKey, loaded.PublicKey);
 
-        var proof = LoginProof.Create(loaded, new byte[32], new byte[32]);
-        Assert.True(LoginProof.Verify(key.PublicKey, new byte[32], new byte[32], proof));
+        var proof = LoginProof.Create(loaded, new DeviceId(123456789), new byte[32], new byte[32]);
+        Assert.True(LoginProof.Verify(key.PublicKey, new DeviceId(123456789), new byte[32], new byte[32], proof));
     }
 
     [Fact]

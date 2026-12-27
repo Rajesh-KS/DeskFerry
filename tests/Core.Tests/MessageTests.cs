@@ -11,7 +11,7 @@ public class MessageTests
     // These bytes are the protocol. Other apps (Android) depend on them.
     private static readonly (Message Message, byte Type, string PayloadHex)[] Wire =
     [
-        (new Hello(1, Convert.FromHexString("0A0B")), 1, "00010A0B"),
+        (new Hello(1, Id, Convert.FromHexString("0A0B")), 1, "00011CC8B2FB0A0B"),
         (new Challenge(new byte[32]), 2, new string('0', 64)),
         (new Proof(new byte[64]), 3, new string('0', 128)),
         (new Welcome(Id), 4, "1CC8B2FB"),
@@ -25,7 +25,8 @@ public class MessageTests
         (new ConnectPending(7, Id), 33, "000000071CC8B2FB"),
         (new ConnectFailed(Id, ConnectFailure.Busy), 34, "1CC8B2FB02"),
         (new Incoming(7, Id, SessionMode.RemoteControl, "", Access.Password), 35, "000000071CC8B2FB0102"),
-        (new Answer(7, true), 36, "0000000701"),
+        (new Answer(7, AnswerKind.Yes), 36, "0000000701"),
+        (new Answer(7, AnswerKind.Busy), 36, "0000000702"),
         (new SessionStarted(7, Id, SessionRole.Host), 37, "000000071CC8B2FB02"),
         (new EndSession(7), 38, "00000007"),
         (new SessionEnded(7, EndReason.ConnectionLost), 39, "0000000702"),
@@ -70,7 +71,8 @@ public class MessageTests
     [InlineData(32, "1CC8B2FB")] // no mode
     [InlineData(32, "1CC8B2FB05")]
     [InlineData(34, "1CC8B2FB00")]
-    [InlineData(36, "0000000702")] // neither yes nor no
+    [InlineData(1, "00050000000100")] // not a nine-digit ID
+    [InlineData(36, "0000000703")]
     [InlineData(37, "000000071CC8B2FB03")]
     [InlineData(39, "0000000700")]
     [InlineData(40, "000007")]

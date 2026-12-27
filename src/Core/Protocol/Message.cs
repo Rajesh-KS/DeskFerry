@@ -10,6 +10,9 @@ public enum ErrorCode : byte
     TooMany = 4,
     Replaced = 5,
     ServerProblem = 6,
+
+    /// <summary>Another key has this ID. The app takes its next one.</summary>
+    IdTaken = 7,
 }
 
 public enum Availability : byte { Offline = 0, Online = 1, TryLater = 2 }
@@ -39,6 +42,15 @@ public enum Access : byte
     Password = 2,
 }
 
+public enum AnswerKind : byte
+{
+    No = 0,
+    Yes = 1,
+
+    /// <summary>This PC is in a session that this server knows nothing about.</summary>
+    Busy = 2,
+}
+
 public enum EndReason : byte { Ended = 1, ConnectionLost = 2, TimedOut = 3 }
 
 public abstract record Message
@@ -51,7 +63,7 @@ public abstract record Message
         var r = new PayloadReader(frame.Payload);
         Message message = frame.Type switch
         {
-            Hello.Type => new Hello(r.U16(), r.Rest()),
+            Hello.Type => new Hello(r.U16(), r.Id(), r.Rest()),
             Challenge.Type => new Challenge(r.Bytes(Challenge.Size)),
             Proof.Type => new Proof(r.Bytes(Proof.Size)),
             Welcome.Type => new Welcome(r.Id()),
@@ -64,7 +76,7 @@ public abstract record Message
             ConnectPending.Type => new ConnectPending(r.U32(), r.Id()),
             ConnectFailed.Type => new ConnectFailed(r.Id(), r.Code<ConnectFailure>()),
             Incoming.Type => ReadIncoming(ref r),
-            Answer.Type => new Answer(r.U32(), r.YesNo()),
+            Answer.Type => new Answer(r.U32(), r.Code<AnswerKind>()),
             SessionStarted.Type => new SessionStarted(r.U32(), r.Id(), r.Code<SessionRole>()),
             EndSession.Type => new EndSession(r.U32()),
             SessionEnded.Type => new SessionEnded(r.U32(), r.Code<EndReason>()),
@@ -92,11 +104,11 @@ public abstract record Message
 
 // Login
 
-/// <summary>App to server. The key is an ECDSA P-256 SubjectPublicKeyInfo.</summary>
-public sealed record Hello(ushort Version, byte[] PublicKey) : Message
+/// <summary>App to server. The key is an ECDSA P-256 SubjectPublicKeyInfo, and the ID is one that belongs to it.</summary>
+public sealed record Hello(ushort Version, DeviceId Id, byte[] PublicKey) : Message
 {
     public const byte Type = 1;
-    public override Frame Encode() => new(Type, [(byte)(Version >> 8), (byte)Version, .. PublicKey]);
+    public override Frame Encode() => new(Type, [(byte)(Version >> 8), (byte)Version, .. U32(Id.Value), .. PublicKey]);
 }
 
 /// <summary>Server to app: random bytes to sign.</summary>
@@ -115,7 +127,7 @@ public sealed record Proof(byte[] Signature) : Message
     public override Frame Encode() => new(Type, Signature);
 }
 
-/// <summary>Server to app: login worked, and this is the ID of this PC.</summary>
+/// <summary>Server to app: login worked, and others can reach this PC with this ID.</summary>
 public sealed record Welcome(DeviceId Id) : Message
 {
     public const byte Type = 4;
@@ -187,10 +199,10 @@ public sealed record Incoming(uint Session, DeviceId Controller, SessionMode Mod
 }
 
 /// <summary>Host to server.</summary>
-public sealed record Answer(uint Session, bool Accept) : Message
+public sealed record Answer(uint Session, AnswerKind Kind) : Message
 {
     public const byte Type = 36;
-    public override Frame Encode() => new(Type, [.. U32(Session), (byte)(Accept ? 1 : 0)]);
+    public override Frame Encode() => new(Type, [.. U32(Session), (byte)Kind]);
 }
 
 /// <summary>Server to both. The role is the receiver's own role.</summary>

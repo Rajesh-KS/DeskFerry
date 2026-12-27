@@ -45,4 +45,22 @@ public class DeviceIdTests
     {
         Assert.Equal(valid, new DeviceId((uint)value).IsValid);
     }
+
+    [Fact]
+    public void An_id_belongs_to_its_key()
+    {
+        // The app, the server for Linux and the one in the cloud must all calculate the same.
+        var key = new byte[91];
+        Assert.Equal([765973312u, 632380755u], new[] { DeviceId.For(key, 0).Value, DeviceId.For(key, 1).Value });
+        Assert.True(DeviceId.For(key, 15).BelongsTo(key));
+        Assert.False(DeviceId.For(key, 16).BelongsTo(key));
+        Assert.False(DeviceId.For(key, 0).BelongsTo(new byte[90]));
+
+        var random = new byte[91];
+        for (var i = 0; i < 1000; i++)
+        {
+            Random.Shared.NextBytes(random);
+            Assert.True(DeviceId.For(random, i % DeviceId.Choices).IsValid);
+        }
+    }
 }

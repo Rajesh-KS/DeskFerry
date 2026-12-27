@@ -25,11 +25,15 @@ public sealed class RelayServer : IAsyncDisposable
     {
         Options = options;
         Log = log;
-        Directory.CreateDirectory(options.DataFolder);
-        _certificate = ServerCertificate.LoadOrCreate(Path.Combine(options.DataFolder, "server.pfx"));
+        if (options.DataFolder is not null)
+            Directory.CreateDirectory(options.DataFolder);
+        _certificate = ServerCertificate.LoadOrCreate(InFolder("server.pfx"));
         Fingerprint = ServerCertificate.FingerprintOf(_certificate);
         CertificateContext = SslStreamCertificateContext.Create(_certificate, additionalCertificates: null, offline: true);
-        Registry = DeviceRegistry.Open(Path.Combine(options.DataFolder, "devices.txt"));
+        Registry = DeviceRegistry.Open(InFolder("devices.txt"));
+        if (options.Owner is var (owner, ownerKey))
+            Registry.Register(owner, ownerKey);
+        Hub = new SessionHub(TimeProvider.System, options.Owner?.Id);
 
         _newConnections = PerMinute(options.ConnectionsPerMinute);
         NewDevices = new RateLimiter(options.NewDevicesPerHour / 3600, options.NewDevicesPerHour, TimeProvider.System);
@@ -74,7 +78,7 @@ public sealed class RelayServer : IAsyncDisposable
     internal Action<string> Log { get; }
     internal SslStreamCertificateContext CertificateContext { get; }
     internal DeviceRegistry Registry { get; }
-    internal SessionHub Hub { get; } = new(TimeProvider.System);
+    internal SessionHub Hub { get; }
     internal RateLimiter NewDevices { get; }
     internal RateLimiter Queries { get; }
     internal RateLimiter Connects { get; }
@@ -96,6 +100,8 @@ public sealed class RelayServer : IAsyncDisposable
         Registry.Dispose();
         _certificate.Dispose();
     }
+
+    private string? InFolder(string file) => Options.DataFolder is { } folder ? Path.Combine(folder, file) : null;
 
     private static RateLimiter PerMinute(double count) => new(count / 60, count, TimeProvider.System);
 

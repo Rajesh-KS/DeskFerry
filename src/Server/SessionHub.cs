@@ -16,7 +16,8 @@ public interface IPeer
 /// Knows who is online and who is in a session with whom. All rules about sessions are here;
 /// there is no networking in this class.
 /// </summary>
-public sealed class SessionHub(TimeProvider time)
+/// <param name="only">Sessions are possible only with this device.</param>
+public sealed class SessionHub(TimeProvider time, DeviceId? only = null)
 {
     public static readonly TimeSpan AnswerTime = TimeSpan.FromSeconds(30);
 
@@ -62,7 +63,7 @@ public sealed class SessionHub(TimeProvider time)
     public bool IsOnline(DeviceId id)
     {
         lock (_lock)
-            return _online.ContainsKey(id);
+            return IsReachable(id) && _online.ContainsKey(id);
     }
 
     public void Connect(IPeer controller, Connect request)
@@ -72,7 +73,7 @@ public sealed class SessionHub(TimeProvider time)
         {
             if (target == controller.Id)
                 controller.Send(new ConnectFailed(target, ConnectFailure.OwnId));
-            else if (!_online.TryGetValue(target, out var host))
+            else if (!IsReachable(target) || !_online.TryGetValue(target, out var host))
                 controller.Send(new ConnectFailed(target, ConnectFailure.Offline));
             else if (_sessions.ContainsKey(controller) || _sessions.ContainsKey(host))
                 controller.Send(new ConnectFailed(target, ConnectFailure.Busy));
@@ -88,17 +89,17 @@ public sealed class SessionHub(TimeProvider time)
     }
 
     /// <summary>Answers that are late or not from the host are ignored.</summary>
-    public void Answer(IPeer peer, uint sessionId, bool accept)
+    public void Answer(IPeer peer, uint sessionId, AnswerKind answer)
     {
         lock (_lock)
         {
             if (Find(peer, sessionId) is not { Accepted: false } session || session.Host != peer)
                 return;
 
-            if (!accept)
+            if (answer != AnswerKind.Yes)
             {
                 Free(session);
-                session.Controller.Send(new ConnectFailed(peer.Id, ConnectFailure.Declined));
+                session.Controller.Send(new ConnectFailed(peer.Id, answer == AnswerKind.Busy ? ConnectFailure.Busy : ConnectFailure.Declined));
                 return;
             }
 
@@ -142,6 +143,8 @@ public sealed class SessionHub(TimeProvider time)
             }
         }
     }
+
+    private bool IsReachable(DeviceId id) => only is null || only == id;
 
     private Session? Find(IPeer peer, uint sessionId) =>
         _sessions.TryGetValue(peer, out var session) && session.Id == sessionId ? session : null;

@@ -50,7 +50,7 @@ catch (Exception e) when (e is IOException or UnauthorizedAccessException)
 await using (server)
 {
     Console.WriteLine($"{ProductInfo.Title} server, protocol {ProductInfo.ProtocolVersion}");
-    Console.WriteLine($"Data folder: {Path.GetFullPath(options.DataFolder)}");
+    Console.WriteLine($"Data folder: {Path.GetFullPath(options.DataFolder!)}");
     Console.WriteLine("\nServer code for the app, over the internet (put the public address of this computer in it):");
     Console.WriteLine($"  PUBLIC-ADDRESS:{server.Port}#{server.Fingerprint}");
     Console.WriteLine("Server code for PCs on the same network:");

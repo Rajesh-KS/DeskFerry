@@ -33,7 +33,7 @@ public class EndToEndTests : IDisposable
     {
         Assert.True(await controller.Client.SendAsync(Call(hostId)));
         var session = (await host.Next<Incoming>()).Session;
-        await host.Client.SendAsync(new Answer(session, true));
+        await host.Client.SendAsync(new Answer(session, AnswerKind.Yes));
         await host.Next<SessionStarted>();
         await controller.Next<SessionStarted>();
         return session;
@@ -51,7 +51,7 @@ public class EndToEndTests : IDisposable
         await controller.Client.SendAsync(Call(hostId));
         var incoming = await host.Next<Incoming>();
         Assert.Equal(new Incoming(incoming.Session, controllerId, SessionMode.RemoteControl, "Test PC"), incoming);
-        await host.Client.SendAsync(new Answer(incoming.Session, true));
+        await host.Client.SendAsync(new Answer(incoming.Session, AnswerKind.Yes));
 
         Assert.Equal(new SessionStarted(incoming.Session, controllerId, SessionRole.Host), await host.Next<SessionStarted>());
         Assert.Equal(new SessionStarted(incoming.Session, hostId, SessionRole.Controller), await controller.Next<SessionStarted>());
@@ -77,7 +77,7 @@ public class EndToEndTests : IDisposable
 
         await controller.Client.SendAsync(new Data(session, [1]));
         Assert.Equal(Availability.Online, await controller.Client.CheckAsync(controller.OwnId)); // the server has handled it
-        await host.Client.SendAsync(new Answer(session, true));
+        await host.Client.SendAsync(new Answer(session, AnswerKind.Yes));
         await controller.Next<SessionStarted>();
         await controller.Client.SendAsync(new Data(session, [2]));
         Assert.Equal(new byte[] { 2 }, (await host.Next<Data>()).Bytes);
@@ -288,7 +288,8 @@ public class EndToEndTests : IDisposable
     {
         await using var server = RelayServer.Start(Options);
         await using var raw = await RawClient.Open(server.Port);
-        await raw.Send(new Hello(ProductInfo.ProtocolVersion, DeviceKey.Create().PublicKey));
+        var key = DeviceKey.Create().PublicKey;
+        await raw.Send(new Hello(ProductInfo.ProtocolVersion, DeviceId.For(key, 0), key));
         Assert.IsType<Challenge>(await raw.Read());
         await raw.Send(new Proof(new byte[Proof.Size]));
         Assert.Equal(new Error(ErrorCode.LoginFailed), await raw.Read());
@@ -296,11 +297,75 @@ public class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task An_id_of_another_key_is_refused()
+    {
+        await using var server = RelayServer.Start(Options);
+        await using var liar = new TestDevice(AddressOf(server), id: DeviceId.For(DeviceKey.Create().PublicKey, 0));
+        Assert.Equal(LinkProblem.LoginFailed, (await liar.Next<LinkChanged>(l => l.State == LinkState.Stopped)).Problem);
+    }
+
+    [Fact]
+    public async Task If_two_keys_have_the_same_id_the_second_one_must_take_its_next()
+    {
+        // Real keys with the same ID are too rare to find in a test, so the server is told that it is taken.
+        await using var server = RelayServer.Start(Options);
+        var key = DeviceKey.Create();
+        server.Registry.Register(DeviceId.For(key.PublicKey, 0), DeviceKey.Create().PublicKey);
+        await using var first = new TestDevice(AddressOf(server), key);
+        Assert.Equal(LinkProblem.IdTaken, (await first.Next<LinkChanged>(l => l.State == LinkState.Stopped)).Problem);
+        await using var next = new TestDevice(AddressOf(server), key, id: DeviceId.For(key.PublicKey, 1));
+        Assert.Equal(DeviceId.For(key.PublicKey, 1), await next.Online());
+    }
+
+    [Fact]
+    public async Task The_server_of_one_pc_leads_only_to_that_pc()
+    {
+        var owner = DeviceKey.Create();
+        var id = DeviceId.For(owner.PublicKey, 0);
+        await using var server = RelayServer.Start(Options with { DataFolder = null, Owner = (id, owner.PublicKey) });
+        await using var home = new TestDevice(AddressOf(server), owner);
+        await using var a = new TestDevice(AddressOf(server));
+        await using var b = new TestDevice(AddressOf(server));
+        await home.Online();
+        await a.Online();
+        var other = await b.Online();
+
+        Assert.Equal(Availability.Offline, await a.Client.CheckAsync(other));
+        await a.Client.SendAsync(Call(other));
+        Assert.Equal(ConnectFailure.Offline, (await a.Next<ConnectFailed>()).Reason);
+        await home.Client.SendAsync(Call(other));
+        Assert.Equal(ConnectFailure.Offline, (await home.Next<ConnectFailed>()).Reason);
+        await Join(a, home, id);
+    }
+
+    [Fact]
+    public async Task A_host_can_say_that_it_is_busy()
+    {
+        await using var server = RelayServer.Start(Options);
+        await using var controller = new TestDevice(AddressOf(server));
+        await using var host = new TestDevice(AddressOf(server));
+        await controller.Online();
+        await controller.Client.SendAsync(Call(await host.Online()));
+        await host.Client.SendAsync(new Answer((await host.Next<Incoming>()).Session, AnswerKind.Busy));
+        Assert.Equal(ConnectFailure.Busy, (await controller.Next<ConnectFailed>()).Reason);
+    }
+
+    [Fact]
+    public async Task A_client_for_one_visit_does_not_come_back()
+    {
+        var server = RelayServer.Start(Options);
+        await using var visitor = new TestDevice(AddressOf(server), options: new ClientOptions { Once = true });
+        await visitor.Online();
+        await server.DisposeAsync();
+        Assert.Equal(LinkProblem.Lost, (await visitor.Next<LinkChanged>(l => l.State == LinkState.Stopped)).Problem);
+    }
+
+    [Fact]
     public async Task An_app_with_another_protocol_version_is_told_so()
     {
         await using var server = RelayServer.Start(Options);
         await using var raw = await RawClient.Open(server.Port);
-        await raw.Send(new Hello(999, DeviceKey.Create().PublicKey));
+        await raw.Send(new Hello(999, new DeviceId(123456789), DeviceKey.Create().PublicKey));
         Assert.Equal(new Error(ErrorCode.WrongVersion), await raw.Read());
     }
 

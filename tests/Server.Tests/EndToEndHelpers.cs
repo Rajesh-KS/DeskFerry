@@ -34,10 +34,10 @@ internal sealed class TestDevice : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Task _running;
 
-    public TestDevice(ServerAddress server, DeviceKey? key = null, ClientOptions? options = null)
+    public TestDevice(ServerAddress server, DeviceKey? key = null, ClientOptions? options = null, DeviceId? id = null)
     {
         Key = key ?? DeviceKey.Create();
-        Client = new ServerClient(server, Key, async e =>
+        Client = new ServerClient(server, Key, id ?? DeviceId.For(Key.PublicKey, 0), async e =>
         {
             if (e is Received { Message: Data })
                 await HoldData;
@@ -121,10 +121,11 @@ internal sealed class RawClient : IAsyncDisposable
 
     public async Task<DeviceId> Login(DeviceKey key)
     {
-        await Send(new Hello(ProductInfo.ProtocolVersion, key.PublicKey));
+        var id = DeviceId.For(key.PublicKey, 0);
+        await Send(new Hello(ProductInfo.ProtocolVersion, id, key.PublicKey));
         var challenge = (Challenge)(await Read())!;
         var hash = SHA256.HashData(_tls.RemoteCertificate!.GetRawCertData());
-        await Send(new Proof(LoginProof.Create(key, challenge.Nonce, hash)));
+        await Send(new Proof(LoginProof.Create(key, id, challenge.Nonce, hash)));
         return ((Welcome)(await Read())!).Id;
     }
 

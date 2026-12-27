@@ -8,15 +8,20 @@ namespace DeskFerry.Core;
 /// <summary>
 /// A "server code": <c>host:port#fingerprint</c>. The fingerprint is the SHA-256 of the server's
 /// certificate. With it, only that server is trusted. Without it, the certificate must pass the
-/// normal check, like a website.
+/// normal check, like a website. A server on the web has an address like a website: <c>wss://name/</c>.
 /// </summary>
 public sealed record ServerAddress(string Host, int Port, string? Fingerprint)
 {
     public const int DefaultPort = 7443;
 
+    /// <summary>Null for a server with a port and frames of its own.</summary>
+    public Uri? Web { get; private init; }
+
     public static bool TryParse([NotNullWhen(true)] string? text, [NotNullWhen(true)] out ServerAddress? address)
     {
         address = null;
+        if ((text ?? "").Contains("://"))
+            return TryParseWeb(text!.Trim(), out address);
         var parts = (text ?? "").Trim().Split('#');
         if (parts.Length > 2)
             return false;
@@ -42,6 +47,19 @@ public sealed record ServerAddress(string Host, int Port, string? Fingerprint)
         return true;
     }
 
+    private static bool TryParseWeb(string text, [NotNullWhen(true)] out ServerAddress? address)
+    {
+        address = null;
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.UserInfo.Length > 0 || uri.Query.Length > 0 || uri.Fragment.Length > 0 || uri.Host.Length == 0)
+            return false;
+        var isSecure = uri.Scheme is "wss" or "https";
+        if (!isSecure && !(uri.IsLoopback && uri.Scheme is "ws" or "http")) // without encryption only for tests on one computer
+            return false;
+        var web = new UriBuilder(uri) { Scheme = isSecure ? "wss" : "ws", Port = uri.IsDefaultPort ? -1 : uri.Port }.Uri;
+        address = new ServerAddress(web.IdnHost, web.Port, null) { Web = web };
+        return true;
+    }
+
     public bool Trusts(X509Certificate? certificate, SslPolicyErrors errors)
     {
         if (certificate is null)
@@ -53,6 +71,8 @@ public sealed record ServerAddress(string Host, int Port, string? Fingerprint)
 
     public override string ToString()
     {
+        if (Web is not null)
+            return Web.ToString();
         var host = Host.Contains(':') ? $"[{Host}]" : Host;
         return Fingerprint is null ? $"{host}:{Port}" : $"{host}:{Port}#{Fingerprint}";
     }

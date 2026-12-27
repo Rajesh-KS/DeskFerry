@@ -32,7 +32,12 @@ public class ServerAddressTests
     [InlineData("host:70000")]
     [InlineData("host:abc")]
     [InlineData("host name:7443")]
-    [InlineData("https://host:7443")]
+    [InlineData("ftp://host")]
+    [InlineData("http://host.example")] // not encrypted
+    [InlineData("ws://host.example")]
+    [InlineData("wss://user@host.example")]
+    [InlineData("wss://host.example/?a=b")]
+    [InlineData("wss://")]
     [InlineData("host:7443#")] // a cut-off code must not silently lose the pin
     [InlineData("host:7443#0011")]
     [InlineData("host:7443#ZZ112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF")]
@@ -50,6 +55,21 @@ public class ServerAddressTests
     {
         Assert.True(ServerAddress.TryParse(text, out var address));
         Assert.Equal(text, address!.ToString());
+    }
+
+    [Theory]
+    [InlineData("https://DeskFerry.example.workers.dev", "wss://deskferry.example.workers.dev/")]
+    [InlineData(" wss://deskferry.example.org:8443/ferry ", "wss://deskferry.example.org:8443/ferry")]
+    [InlineData("ws://127.0.0.1:8787", "ws://127.0.0.1:8787/")]
+    [InlineData("http://localhost:8787/", "ws://localhost:8787/")]
+    public void Reads_a_web_address(string text, string saved)
+    {
+        Assert.True(ServerAddress.TryParse(text, out var address));
+        Assert.Equal(saved, address!.ToString());
+        Assert.Equal(new Uri(saved), address.Web);
+        Assert.Null(address.Fingerprint);
+        Assert.True(ServerAddress.TryParse(saved, out var again));
+        Assert.Equal(address, again);
     }
 
     [Fact]

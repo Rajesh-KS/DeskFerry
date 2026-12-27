@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net.Security;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Text;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 
@@ -14,7 +16,7 @@ namespace DeskFerry.Core.Client;
 /// read, which slows the sender down instead of filling the memory.
 /// </summary>
 public sealed class ServerClient(
-    ServerAddress server, DeviceKey key, Func<ClientEvent, Task> onEvent, ClientOptions? options = null)
+    ServerAddress server, DeviceKey key, DeviceId id, Func<ClientEvent, Task> onEvent, ClientOptions? options = null)
 {
     // Small enough that pings are not stuck behind seconds of queued data.
     private const int SocketBuffer = 256 * 1024;
@@ -24,7 +26,7 @@ public sealed class ServerClient(
     private readonly ConcurrentDictionary<DeviceId, TaskCompletionSource<Availability>> _checks = new();
     private volatile Link? _link;
 
-    private sealed record Link(FrameStream Frames, CancellationToken Closed);
+    private sealed record Link(IFrames Frames, CancellationToken Closed);
 
     /// <summary>Runs until cancelled, or until a problem that retrying cannot solve.</summary>
     public async Task RunAsync(CancellationToken ct)
@@ -37,7 +39,7 @@ public sealed class ServerClient(
             if (ct.IsCancellationRequested)
                 return;
 
-            if (problem is LinkProblem.NotTrusted or LinkProblem.WrongVersion or LinkProblem.LoginFailed or LinkProblem.Replaced)
+            if (_options.Once || problem is LinkProblem.NotTrusted or LinkProblem.WrongVersion or LinkProblem.LoginFailed or LinkProblem.Replaced or LinkProblem.IdTaken)
             {
                 await onEvent(new LinkChanged(LinkState.Stopped, Problem: problem));
                 return;
@@ -79,26 +81,26 @@ public sealed class ServerClient(
     }
 
     /// <summary>Asks the server whether an ID is online. "Try later" also means: could not ask.</summary>
-    public async Task<Availability> CheckAsync(DeviceId id)
+    public async Task<Availability> CheckAsync(DeviceId other)
     {
         var mine = new TaskCompletionSource<Availability>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var check = _checks.GetOrAdd(id, mine);
-        if (check == mine && !await SendAsync(new StatusQuery(id)))
-            Finish(id, Availability.TryLater);
+        var check = _checks.GetOrAdd(other, mine);
+        if (check == mine && !await SendAsync(new StatusQuery(other)))
+            Finish(other, Availability.TryLater);
         try
         {
             return await check.Task.WaitAsync(CheckTime);
         }
         catch (TimeoutException)
         {
-            Finish(id, Availability.TryLater);
+            Finish(other, Availability.TryLater);
             return Availability.TryLater;
         }
     }
 
-    private void Finish(DeviceId id, Availability answer)
+    private void Finish(DeviceId other, Availability answer)
     {
-        if (_checks.TryRemove(id, out var check))
+        if (_checks.TryRemove(other, out var check))
             check.TrySetResult(answer);
     }
 
@@ -110,15 +112,23 @@ public sealed class ServerClient(
         Task pinging = Task.CompletedTask;
         try
         {
+            using var connecting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            connecting.CancelAfter(_options.ConnectTime);
+            if (server.Web is { } web)
+            {
+                using var browser = new ClientWebSocket();
+                browser.Options.KeepAliveInterval = Timeout.InfiniteTimeSpan; // our own pings do that
+                await browser.ConnectAsync(web, connecting.Token);
+                await UseAsync(new WebFrames(browser), SHA256.HashData(Encoding.ASCII.GetBytes(server.Host.ToLowerInvariant())), _options.WebPingEvery, _options.WebSilenceLimit);
+                return (LinkProblem.Lost, online);
+            }
+
             using var socket = new Socket(SocketType.Stream, ProtocolType.Tcp)
             {
                 NoDelay = true,
                 SendBufferSize = SocketBuffer,
                 ReceiveBufferSize = SocketBuffer,
             };
-            using var connecting = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            connecting.CancelAfter(_options.ConnectTime);
-
             await socket.ConnectAsync(server.Host, server.Port, connecting.Token);
             await using var tls = new SslStream(new NetworkStream(socket), leaveInnerStreamOpen: false);
             await tls.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -129,15 +139,18 @@ public sealed class ServerClient(
                     trusted = server.Trusts(certificate, errors),
             }, connecting.Token);
 
-            var frames = new FrameStream(tls);
-            var id = await LoginAsync(frames, SHA256.HashData(tls.RemoteCertificate!.GetRawCertData()), connecting.Token);
-
-            online = true;
-            _link = new Link(frames, close.Token);
-            pinging = PingAsync(frames, close.Token);
-            await onEvent(new LinkChanged(LinkState.Online, id));
-            await ReadAsync(frames, ct);
+            await UseAsync(new FrameStream(tls), SHA256.HashData(tls.RemoteCertificate!.GetRawCertData()), _options.PingEvery, _options.SilenceLimit);
             return (LinkProblem.Lost, online);
+
+            async Task UseAsync(IFrames frames, byte[] serverHash, TimeSpan pingEvery, TimeSpan silenceLimit)
+            {
+                await LoginAsync(frames, serverHash, connecting.Token);
+                online = true;
+                _link = new Link(frames, close.Token);
+                pinging = PingAsync(frames, pingEvery, close.Token);
+                await onEvent(new LinkChanged(LinkState.Online, id));
+                await ReadAsync(frames, silenceLimit, ct);
+            }
         }
         catch (ServerRefused refused)
         {
@@ -156,18 +169,19 @@ public sealed class ServerClient(
             _link = null;
             await close.CancelAsync();
             await pinging;
-            foreach (var id in _checks.Keys)
-                Finish(id, Availability.TryLater);
+            foreach (var asked in _checks.Keys)
+                Finish(asked, Availability.TryLater);
         }
     }
 
-    private async Task<DeviceId> LoginAsync(FrameStream frames, byte[] certificateHash, CancellationToken ct)
+    private async Task LoginAsync(IFrames frames, byte[] serverHash, CancellationToken ct)
     {
-        await frames.WriteAsync(new Hello(ProductInfo.ProtocolVersion, key.PublicKey).Encode(), ct);
+        await frames.WriteAsync(new Hello(ProductInfo.ProtocolVersion, id, key.PublicKey).Encode(), ct);
         if (await Next() is not Challenge challenge)
             throw new ProtocolException("Expected a challenge.");
-        await frames.WriteAsync(new Proof(LoginProof.Create(key, challenge.Nonce, certificateHash)).Encode(), ct);
-        return await Next() is Welcome welcome ? welcome.Id : throw new ProtocolException("Expected a welcome.");
+        await frames.WriteAsync(new Proof(LoginProof.Create(key, id, challenge.Nonce, serverHash)).Encode(), ct);
+        if (await Next() is not Welcome welcome || welcome.Id != id)
+            throw new ProtocolException("Expected a welcome.");
 
         async ValueTask<Message> Next()
         {
@@ -177,14 +191,14 @@ public sealed class ServerClient(
         }
     }
 
-    private async Task ReadAsync(FrameStream frames, CancellationToken ct)
+    private async Task ReadAsync(IFrames frames, TimeSpan silenceLimit, CancellationToken ct)
     {
         while (true)
         {
             Frame? frame;
             using (var silence = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
-                silence.CancelAfter(_options.SilenceLimit);
+                silence.CancelAfter(silenceLimit);
                 frame = await frames.ReadAsync(FrameStream.MaxPayload, silence.Token);
             }
 
@@ -209,11 +223,11 @@ public sealed class ServerClient(
         }
     }
 
-    private async Task PingAsync(FrameStream frames, CancellationToken closed)
+    private async Task PingAsync(IFrames frames, TimeSpan every, CancellationToken closed)
     {
         try
         {
-            using var timer = new PeriodicTimer(_options.PingEvery);
+            using var timer = new PeriodicTimer(every);
             while (await timer.WaitForNextTickAsync(closed))
                 await frames.WriteAsync(new Ping().Encode(), closed);
         }
@@ -224,7 +238,7 @@ public sealed class ServerClient(
     }
 
     private static bool IsNetworkProblem(Exception e) => e
-        is IOException or SocketException or ProtocolException or AuthenticationException
+        is IOException or SocketException or WebSocketException or ProtocolException or AuthenticationException
         or OperationCanceledException or ObjectDisposedException;
 
     private sealed class ServerRefused(ErrorCode code) : Exception
@@ -235,6 +249,7 @@ public sealed class ServerClient(
             ErrorCode.LoginFailed => LinkProblem.LoginFailed,
             ErrorCode.Replaced => LinkProblem.Replaced,
             ErrorCode.TooMany => LinkProblem.TooMany,
+            ErrorCode.IdTaken => LinkProblem.IdTaken,
             _ => LinkProblem.ServerProblem,
         };
     }

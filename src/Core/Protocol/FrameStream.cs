@@ -5,7 +5,17 @@ namespace DeskFerry.Core.Protocol;
 /// <summary>One message on the wire: u32 length of what follows, u8 type, payload. Big endian.</summary>
 public readonly record struct Frame(byte Type, byte[] Payload);
 
-public sealed class FrameStream(Stream stream)
+/// <summary>The frames of one connection to a server.</summary>
+public interface IFrames
+{
+    /// <summary>Returns null when the other side closed the connection between two frames.</summary>
+    ValueTask<Frame?> ReadAsync(int maxPayload, CancellationToken ct);
+
+    /// <summary>Safe to call from several tasks; frames never mix.</summary>
+    ValueTask WriteAsync(Frame frame, CancellationToken ct);
+}
+
+public sealed class FrameStream(Stream stream) : IFrames
 {
     /// <summary>Largest payload once a device has logged in.</summary>
     public const int MaxPayload = 65_536;
@@ -16,7 +26,6 @@ public sealed class FrameStream(Stream stream)
     private const int LengthSize = 4;
     private readonly SemaphoreSlim _writing = new(1, 1);
 
-    /// <summary>Returns null when the other side closed the connection between two frames.</summary>
     public async ValueTask<Frame?> ReadAsync(int maxPayload, CancellationToken ct)
     {
         var header = new byte[LengthSize];
@@ -35,7 +44,6 @@ public sealed class FrameStream(Stream stream)
         return new Frame(body[0], body[1..]);
     }
 
-    /// <summary>Safe to call from several tasks; frames never mix.</summary>
     public async ValueTask WriteAsync(Frame frame, CancellationToken ct)
     {
         var bytes = new byte[LengthSize + 1 + frame.Payload.Length];

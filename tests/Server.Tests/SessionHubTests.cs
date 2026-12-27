@@ -36,7 +36,7 @@ public class SessionHubTests
     private uint Join()
     {
         var session = Ask();
-        _hub.Answer(_host, session, accept: true);
+        _hub.Answer(_host, session, AnswerKind.Yes);
         AssertReceived(_host, new SessionStarted(session, _controller.Id, SessionRole.Host));
         AssertReceived(_controller, new SessionStarted(session, _host.Id, SessionRole.Controller));
         return session;
@@ -60,7 +60,7 @@ public class SessionHubTests
         Assert.Null(_hub.DataTarget(_controller, session));
         Assert.Null(_hub.DataTarget(_host, session));
 
-        _hub.Answer(_host, session, accept: true);
+        _hub.Answer(_host, session, AnswerKind.Yes);
         Assert.Equal(_host, _hub.DataTarget(_controller, session));
         Assert.Equal(_controller, _hub.DataTarget(_host, session));
     }
@@ -69,8 +69,8 @@ public class SessionHubTests
     public void The_controller_cannot_accept_for_the_host()
     {
         var session = Ask();
-        _hub.Answer(_controller, session, accept: true);
-        _hub.Answer(_third, session, accept: true);
+        _hub.Answer(_controller, session, AnswerKind.Yes);
+        _hub.Answer(_third, session, AnswerKind.Yes);
         Assert.Null(_hub.DataTarget(_controller, session));
         Assert.Empty(_controller.Received());
     }
@@ -89,7 +89,7 @@ public class SessionHubTests
     public void Decline_tells_the_controller_and_frees_both()
     {
         var session = Ask();
-        _hub.Answer(_host, session, accept: false);
+        _hub.Answer(_host, session, AnswerKind.No);
         AssertReceived(_controller, new ConnectFailed(_host.Id, ConnectFailure.Declined));
         Assert.Empty(_host.Received());
         AssertBothFree();
@@ -108,7 +108,7 @@ public class SessionHubTests
         AssertReceived(_controller, new ConnectFailed(_host.Id, ConnectFailure.TimedOut));
         AssertReceived(_host, new SessionEnded(session, EndReason.TimedOut));
 
-        _hub.Answer(_host, session, accept: true); // pressed Accept a moment too late
+        _hub.Answer(_host, session, AnswerKind.Yes); // pressed Accept a moment too late
         Assert.Null(_hub.DataTarget(_controller, session));
         AssertBothFree();
     }

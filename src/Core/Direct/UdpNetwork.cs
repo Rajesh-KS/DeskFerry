@@ -125,28 +125,29 @@ public sealed class UdpNetwork(ServerAddress server) : IDirectNetwork
 
     private async Task<IPEndPoint?> AskServerAsync(UdpDatagrams socket, CancellationToken stop)
     {
+        var (host, port) = server.Web is null ? (server.Host, server.Port) : (Stun.PublicServer, Stun.Port);
         IPAddress[] targets;
         try
         {
-            targets = await Dns.GetHostAddressesAsync(server.Host, stop).WaitAsync(TimeSpan.FromSeconds(3), stop);
+            targets = await Dns.GetHostAddressesAsync(host, stop).WaitAsync(TimeSpan.FromSeconds(3), stop);
         }
         catch (Exception e) when (e is SocketException or TimeoutException or ArgumentException)
         {
             return null;
         }
 
-        var nonce = RandomNumberGenerator.GetBytes(AddressMirror.NonceSize);
-        var question = AddressMirror.Ask(nonce);
+        var nonce = RandomNumberGenerator.GetBytes(server.Web is null ? AddressMirror.NonceSize : Stun.NumberSize);
+        var question = server.Web is null ? AddressMirror.Ask(nonce) : Stun.Ask(nonce);
         for (var tries = 0; tries < 3; tries++)
         {
             foreach (var target in targets.Take(4))
-                await socket.SendAsync(question, new IPEndPoint(target, server.Port));
+                await socket.SendAsync(question, new IPEndPoint(target, port));
             using var time = CancellationTokenSource.CreateLinkedTokenSource(stop);
             time.CancelAfter(AskAgain);
             try
             {
                 while (await socket.ReceiveAsync(time.Token) is var (datagram, _))
-                    if (AddressMirror.Read(datagram, nonce) is { } seen)
+                    if ((server.Web is null ? AddressMirror.Read(datagram, nonce) : Stun.Read(datagram, nonce)) is { } seen)
                         return seen;
             }
             catch (OperationCanceledException) when (!stop.IsCancellationRequested)

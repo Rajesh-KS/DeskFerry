@@ -4,7 +4,7 @@ namespace DeskFerry.Core;
 public static class ProductInfo
 {
     public const string Name = "DeskFerry";
-    public const int ProtocolVersion = 4;
+    public const int ProtocolVersion = 5;
 
     public static string Version =>
         typeof(ProductInfo).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
