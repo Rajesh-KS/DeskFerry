@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
@@ -197,12 +198,17 @@ public class WindowsDeviceTests
         await Settle(500);
         Assert.Equal("from the other PC", Clipboard.GetText());
 
-        copied.Clear();
-        var secret = new DataObject();
-        secret.SetText("password");
-        secret.SetData("ExcludeClipboardContentFromMonitorProcessing", "1");
-        await Copy(() => Clipboard.SetDataObject(secret));
-        Assert.Empty(copied);
+        // What a password manager copies stays here.
+        foreach (var mark in new[] { "ExcludeClipboardContentFromMonitorProcessing", "CanUploadToCloudClipboard" })
+        {
+            copied.Clear();
+            var secret = new DataObject();
+            secret.SetText("password");
+            secret.SetData(mark, new MemoryStream(new byte[4]));
+            await Copy(() => Clipboard.SetDataObject(secret, copy: true));
+            Assert.Equal("password", Clipboard.GetText());
+            Assert.Empty(copied);
+        }
 
         static async Task Copy(Action copy)
         {

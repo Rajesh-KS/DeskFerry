@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
@@ -15,8 +16,12 @@ public sealed class WindowsClipboard : IClipboard, IDisposable
     /// <summary>Password managers put one of these next to a password: do not store or pass on.</summary>
     private static readonly string[] Private = ["ExcludeClipboardContentFromMonitorProcessing", "Clipboard Viewer Ignore"];
 
+    /// <summary>These mean the same when their value is 0.</summary>
+    private static readonly string[] PrivateIfZero = ["CanUploadToCloudClipboard", "CanIncludeInClipboardHistory"];
+
     private readonly HwndSource _window;
     private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private int _changes;
 
     public WindowsClipboard()
     {
@@ -42,21 +47,30 @@ public sealed class WindowsClipboard : IClipboard, IDisposable
     private nint OnMessage(nint window, int message, nint wParam, nint lParam, ref bool handled)
     {
         if (message == WM_CLIPBOARDUPDATE && Copied is not null)
-            _dispatcher.InvokeAsync(ReadAsync);
+            _ = ReadAsync(++_changes);
         return 0;
     }
 
-    private async Task ReadAsync()
+    private async Task ReadAsync(int change)
     {
+        // Many programs change the clipboard more than once for one copy.
+        await Task.Delay(50);
+        if (change != _changes)
+            return;
+
         string? text = null;
         await TryOften(() =>
         {
-            text = !Private.Any(Clipboard.ContainsData) && Clipboard.ContainsText() ? Clipboard.GetText() : null;
+            text = Clipboard.ContainsText() && !IsPrivate(Clipboard.GetDataObject()) ? Clipboard.GetText() : null;
             return true;
         });
         if (!string.IsNullOrEmpty(text))
             Copied?.Invoke(text);
     }
+
+    private static bool IsPrivate(IDataObject? data) => data is not null &&
+        (Private.Any(data.GetDataPresent) ||
+         PrivateIfZero.Any(name => data.GetDataPresent(name) && data.GetData(name) is MemoryStream value && value.ToArray().All(b => b == 0)));
 
     /// <summary>Only one program can use the clipboard at a time, so it is often busy for a moment.</summary>
     private static async Task TryOften(Func<bool> work)
