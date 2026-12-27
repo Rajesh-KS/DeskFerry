@@ -12,6 +12,7 @@ public sealed class AppSettings
 
     public AppSettings(string folder)
     {
+        Folder = folder;
         Directory.CreateDirectory(folder);
         _file = Path.Combine(folder, "settings.json");
         try
@@ -25,6 +26,7 @@ public sealed class AppSettings
         }
     }
 
+    public string Folder { get; }
     public string? ServerCode { get; private set; }
 
     public void SaveServerCode(string code)

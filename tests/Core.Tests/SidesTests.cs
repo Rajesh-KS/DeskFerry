@@ -9,56 +9,6 @@ namespace DeskFerry.Core.Tests;
 /// <summary>Host and controller side connected directly, with a pretended screen, mouse and keyboard.</summary>
 public class SidesTests
 {
-    private sealed class FakeScreen : IScreenSource
-    {
-        public MonitorInfo[] List { get; set; } = [new(0, 0, 200, 100, true), new(200, 0, 130, 70, false)];
-        public bool IsVisible { get; set; } = true;
-        public byte Colour { get; set; } = 10;
-        public int Captures;
-        public bool? CursorWasDrawn;
-        public CursorShape Shape { get; set; } = CursorShape.Arrow;
-
-        public MonitorInfo[] Monitors() => List;
-        public CursorShape Cursor() => Shape;
-
-        public bool Capture(MonitorInfo monitor, Picture into, bool drawCursor)
-        {
-            Interlocked.Increment(ref Captures);
-            CursorWasDrawn = drawCursor;
-            into.Pixels.AsSpan().Fill((byte)(Colour + monitor.X)); // each monitor has its own colour
-            return IsVisible;
-        }
-
-        public void Dispose() { }
-    }
-
-    /// <summary>"Compresses" by keeping the first pixel: good enough for one-coloured screens.</summary>
-    private sealed class FakeCodec : IPictureCodec
-    {
-        public ConcurrentQueue<int> Qualities { get; } = [];
-
-        public byte[] Encode(Picture picture, ScreenRect rect, int quality)
-        {
-            Qualities.Enqueue(quality);
-            return [picture.Pixels[rect.Y * picture.Stride + rect.X * 4]];
-        }
-
-        public byte[] Decode(byte[] image, int width, int height)
-        {
-            var pixels = new byte[width * height * 4];
-            pixels.AsSpan().Fill(image[0]);
-            return pixels;
-        }
-    }
-
-    private sealed class FakeInput : IInput
-    {
-        public List<SessionMessage> Done { get; } = [];
-        public int Released;
-        public void Do(SessionMessage input, MonitorInfo? monitor) => Done.Add(input);
-        public void ReleaseAll() => Released++;
-    }
-
     private sealed class Pair : IAsyncDisposable
     {
         public FakeScreen Screen { get; } = new();

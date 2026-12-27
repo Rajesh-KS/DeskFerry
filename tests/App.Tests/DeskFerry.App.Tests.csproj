@@ -14,6 +14,7 @@
     <ProjectReference Include="..\..\src\Server\DeskFerry.Server.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\Core.Tests\Fakes.cs" Link="Fakes.cs" />
     <Compile Include="..\Server.Tests\Helpers.cs" Link="Helpers.cs" />
     <Compile Include="..\Server.Tests\EndToEndHelpers.cs" Link="EndToEndHelpers.cs" />
   </ItemGroup>

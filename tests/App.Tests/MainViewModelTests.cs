@@ -1,7 +1,10 @@
 using System.IO;
 using DeskFerry.App;
 using DeskFerry.Core.Client;
+using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
+using DeskFerry.Core.Session;
+using DeskFerry.Core.Tests;
 using DeskFerry.Server;
 using DeskFerry.Server.Tests;
 using Xunit;
@@ -37,7 +40,10 @@ public class MainViewModelTests : IAsyncLifetime
         private readonly Lock _ui = new();
         private MainViewModel? _app;
 
-        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), action =>
+        public FakeScreen Screen { get; } = new();
+        public FakeInput Input { get; } = new();
+
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", () => Screen, new FakeCodec(), Input), action =>
         {
             lock (_ui)
                 action();
@@ -65,10 +71,11 @@ public class MainViewModelTests : IAsyncLifetime
         return pc;
     }
 
-    private async Task<(Pc Controller, Pc Host)> Calling(TimeSpan? hostPasswordTime = null)
+    private async Task<(Pc Controller, Pc Host)> Calling(TimeSpan? hostPasswordTime = null, SessionMode mode = SessionMode.RemoteControl)
     {
         var controller = await OnlinePc();
         var host = await OnlinePc(hostPasswordTime);
+        controller.App.Mode = mode;
         controller.App.PartnerId = host.App.MyId;
         await controller.App.ConnectAsync();
         await host.Until(a => a.Stage == Stage.Asked, "the question");
@@ -76,9 +83,10 @@ public class MainViewModelTests : IAsyncLifetime
         return (controller, host);
     }
 
-    private async Task<(Pc Controller, Pc Host)> Accepted(TimeSpan? hostPasswordTime = null)
+    private async Task<(Pc Controller, Pc Host)> Accepted(TimeSpan? hostPasswordTime = null, SessionMode mode = SessionMode.RemoteControl, Action<MainViewModel>? choose = null)
     {
-        var (controller, host) = await Calling(hostPasswordTime);
+        var (controller, host) = await Calling(hostPasswordTime, mode);
+        choose?.Invoke(host.App);
         await host.App.AcceptAsync();
         await host.Until(a => a.Stage == Stage.Verifying, "the host to wait for the password");
         await controller.Until(a => a.Stage == Stage.Verifying, "the question for the password");
@@ -92,13 +100,30 @@ public class MainViewModelTests : IAsyncLifetime
         await controller.Until(a => !a.IsCheckingPassword, "the end of the password check");
     }
 
-    private async Task<(Pc Controller, Pc Host)> InSession()
+    private async Task<(Pc Controller, Pc Host)> InSession(SessionMode mode = SessionMode.RemoteControl, Action<MainViewModel>? choose = null)
     {
-        var (controller, host) = await Accepted();
+        var (controller, host) = await Accepted(mode: mode, choose: choose);
         await Enter(controller, host.App.Password);
         await host.Until(a => a.Stage == Stage.InSession, "session on the host");
         await controller.Until(a => a.Stage == Stage.InSession, "session on the controller");
+        await controller.Until(a => a.Remote is { } r && (r.CanSee || r.CanControl || r.CanChat), "the permissions");
         return (controller, host);
+    }
+
+    private static async Task<FrameUpdate> NextFrame(Pc controller)
+    {
+        var frame = new TaskCompletionSource<FrameUpdate>();
+        void Take(FrameUpdate f) => frame.TrySetResult(f);
+        controller.App.Remote!.FrameArrived += Take;
+        try
+        {
+            return await frame.Task.WaitAsync(Wait.Long);
+        }
+        finally
+        {
+            if (controller.App.Remote is { } remote)
+                remote.FrameArrived -= Take;
+        }
     }
 
     [Fact]
@@ -279,6 +304,121 @@ public class MainViewModelTests : IAsyncLifetime
     {
         var pc = await OnlinePc();
         Assert.Equal($"DeskFerry ID: {pc.App.MyId}\nPassword: {pc.App.Password}", pc.App.IdAndPassword);
+    }
+
+    [Fact]
+    public async Task The_controller_sees_the_screen_and_can_control()
+    {
+        var (controller, host) = await InSession();
+        host.Screen.Colour = 77;
+        Assert.Equal(77, (await NextFrame(controller)).Parts[0].Pixels[0]);
+        await controller.Until(a => a.Remote!.CanControl, "control");
+        await controller.App.Remote!.Send(new MouseMove(0, 3, 4));
+        await host.Until(_ => host.Input.Done.Count == 1, "the mouse move");
+        Assert.Contains("can see and control", host.App.HostText);
+
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        await Task.Delay(300);
+        var captures = host.Screen.Captures;
+        await Task.Delay(300);
+        Assert.Equal(captures, host.Screen.Captures);
+        Assert.True(host.Input.Released > 0);
+        Assert.Equal("", host.App.HostText);
+        Assert.Null(controller.App.Remote);
+    }
+
+    [Fact]
+    public async Task View_only_shows_the_screen_but_does_not_control()
+    {
+        var (controller, host) = await InSession(SessionMode.ViewOnly);
+        host.Screen.Colour = 77;
+        await NextFrame(controller);
+        Assert.False(controller.App.Remote!.CanControl);
+        await controller.App.Remote!.Send(new MouseButton(PointerButton.Left, true));
+        await Task.Delay(200);
+        Assert.Empty(host.Input.Done);
+        Assert.Contains("can see this PC", host.App.HostText);
+        Assert.False(host.App.CanGiveControl);
+    }
+
+    [Fact]
+    public async Task Chat_only_never_touches_the_screen()
+    {
+        var (controller, host) = await InSession(SessionMode.ChatOnly);
+        Assert.False(controller.App.Remote!.CanSee);
+        await Task.Delay(300);
+        Assert.Equal(0, host.Screen.Captures);
+        controller.App.Draft = "hi";
+        await controller.App.SendAsync();
+        await host.Until(a => a.Messages.Count == 1, "the message");
+    }
+
+    [Fact]
+    public async Task The_host_chooses_what_is_allowed()
+    {
+        var (controller, host) = await InSession(choose: a =>
+        {
+            a.AllowControl = false;
+            a.AllowChat = false;
+        });
+        Assert.True(controller.App.Remote!.CanSee);
+        Assert.False(controller.App.Remote!.CanControl || controller.App.CanChat || host.App.CanChat);
+        controller.App.Draft = "hello?";
+        Assert.False(controller.App.SendCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task The_host_can_take_the_mouse_back_and_give_it_again()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.Remote!.CanControl, "control");
+        host.App.ToggleControlCommand.Execute(null);
+        await controller.Until(a => !a.Remote!.CanControl, "no control");
+        Assert.False(host.App.PeerHasControl);
+        host.App.ToggleControlCommand.Execute(null);
+        await controller.Until(a => a.Remote!.CanControl, "control again");
+    }
+
+    [Fact]
+    public async Task The_request_says_who_asks_for_what()
+    {
+        var (controller, host) = await Calling(mode: SessionMode.ViewOnly);
+        Assert.Contains("see the screen", host.App.AskedText);
+        Assert.Equal("TESTPC", host.App.AskedName); // the invisible character is gone
+        Assert.True(host.App.IsFirstTime && host.App.WantsScreen && !host.App.WantsControl);
+        Assert.InRange(host.App.SecondsLeft, 25, 30);
+        await host.Until(a => a.SecondsLeft <= 28, "the count down");
+        await host.App.DeclineAsync();
+        await controller.Until(a => a.Stage == Stage.Idle, "the answer");
+    }
+
+    [Fact]
+    public async Task Only_sessions_with_the_right_password_are_remembered()
+    {
+        var (controller, host) = await Accepted();
+        await Enter(controller, "WRXN GPWD");
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        Assert.Empty(new SessionHistory(_folder.File("pc1")).All);
+
+        await controller.App.ConnectAsync();
+        await host.Until(a => a.Stage == Stage.Asked, "the question");
+        Assert.True(host.App.IsFirstTime);
+        await host.App.AcceptAsync();
+        await controller.Until(a => a.Stage == Stage.Verifying, "the password question");
+        await Enter(controller, host.App.Password);
+        await host.Until(a => a.Stage == Stage.InSession, "the session");
+        await host.App.DisconnectAsync();
+        await controller.Until(a => a.Stage == Stage.Idle, "the end");
+
+        var past = Assert.Single(new SessionHistory(_folder.File("pc1")).All);
+        Assert.Equal((controller.App.MyId, "TESTPC", true, SessionMode.RemoteControl), (past.PeerId, past.PeerName, past.IsHost, past.Mode));
+        Assert.False(Assert.Single(new SessionHistory(_folder.File("pc0")).All).IsHost);
+
+        await controller.App.ConnectAsync();
+        await host.Until(a => a.Stage == Stage.Asked, "the next question");
+        Assert.False(host.App.IsFirstTime);
     }
 
     [Fact]

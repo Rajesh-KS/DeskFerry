@@ -1,12 +1,10 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.IO;
-using System.Runtime.CompilerServices;
-using System.Text;
 using DeskFerry.Core;
 using DeskFerry.Core.Client;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
+using DeskFerry.Core.Session;
 
 namespace DeskFerry.App;
 
@@ -33,16 +31,15 @@ public sealed record ChatLine(string Text, bool IsMine);
 /// Everything the main window shows and does, without any window code.
 /// All members are used on the UI thread; <paramref name="onUi"/> brings network events there.
 /// </summary>
-public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
+public sealed class MainViewModel : Observable, IAsyncDisposable
 {
     public const int MaxMessage = 2000;
     private const int MaxLines = 500;
 
-    /// <summary>First byte of the decrypted data. Documented in docs/protocol.md.</summary>
-    private const byte ChatText = 1;
-
     private readonly DeviceKey _key;
     private readonly AppSettings _settings;
+    private readonly AppDevices _devices;
+    private readonly SessionHistory _history;
     private readonly Func<Action, Task> _onUi;
     private readonly TimeSpan _passwordTime;
     private readonly PasswordGuard _guard = new(TimeProvider.System);
@@ -54,15 +51,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     private Task _restarting = Task.CompletedTask;
     private volatile uint _session;
     private volatile SecureSession? _secure;
+    private volatile HostSide? _host;
+    private volatile RemoteViewModel? _remote;
+    private DateTimeOffset _openedAt;
+    private SessionMode _sessionMode;
     private DeviceId _me;
     private DeviceId _peer;
     private bool _accepted;
 
-    public MainViewModel(DeviceKey key, AppSettings settings, Func<Action, Task> onUi, TimeSpan? passwordTime = null)
+    public MainViewModel(DeviceKey key, AppSettings settings, AppDevices devices, Func<Action, Task> onUi, TimeSpan? passwordTime = null)
     {
         _passwordTime = passwordTime ?? TimeSpan.FromMinutes(5);
         _key = key;
         _settings = settings;
+        _devices = devices;
+        _history = new SessionHistory(settings.Folder);
         _onUi = onUi;
         _commands =
         [
@@ -77,7 +80,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             HidePasswordCommand = new Command(HidePassword),
             EnterPasswordCommand = new Command(EnterPasswordAsync, () => CanEnterPassword && !string.IsNullOrWhiteSpace(PasswordInput)),
             DisconnectCommand = new Command(DisconnectAsync, () => Stage is Stage.Calling or Stage.Verifying or Stage.InSession),
-            SendCommand = new Command(SendAsync, () => Stage == Stage.InSession && Draft.Trim().Length is > 0 and <= MaxMessage),
+            ToggleControlCommand = new Command(ToggleControlAsync, () => CanGiveControl),
+            SendCommand = new Command(SendAsync, () => Stage == Stage.InSession && CanChat && Draft.Trim().Length is > 0 and <= MaxMessage),
         ];
         _guard.Changed += () => _ = _onUi(() =>
         {
@@ -85,8 +89,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             Changed(nameof(ShownPassword));
         });
     }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
 
     public Command SaveServerCommand { get; }
     public Command EditServerCommand { get; }
@@ -99,6 +101,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     public Command HidePasswordCommand { get; }
     public Command EnterPasswordCommand { get; }
     public Command DisconnectCommand { get; }
+    public Command ToggleControlCommand { get; }
     public Command SendCommand { get; }
 
     // Server
@@ -154,10 +157,55 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     /// <summary>Online, Offline, Try again later, or empty.</summary>
     public string PartnerStatus { get => field; private set => Set(ref field, value); } = "";
 
+    /// <summary>What Connect asks for.</summary>
+    public SessionMode Mode
+    {
+        get => field;
+        set
+        {
+            if (!Set(ref field, value))
+                return;
+            Changed(nameof(IsControlMode));
+            Changed(nameof(IsViewMode));
+            Changed(nameof(IsChatMode));
+        }
+    } = SessionMode.RemoteControl;
+
+    public bool IsControlMode { get => Mode == SessionMode.RemoteControl; set { if (value) Mode = SessionMode.RemoteControl; } }
+    public bool IsViewMode { get => Mode == SessionMode.ViewOnly; set { if (value) Mode = SessionMode.ViewOnly; } }
+    public bool IsChatMode { get => Mode == SessionMode.ChatOnly; set { if (value) Mode = SessionMode.ChatOnly; } }
+
+    // The request on the screen of the host
+
+    public string AskedText { get => field; private set => Set(ref field, value); } = "";
+
+    /// <summary>What the other PC calls itself. Nobody has checked it.</summary>
+    public string AskedName { get => field; private set => Set(ref field, value); } = "";
+    public bool IsFirstTime { get => field; private set => Set(ref field, value); }
+    public int SecondsLeft { get => field; private set => Set(ref field, value); }
+    public bool WantsControl { get => field; private set => Set(ref field, value); }
+    public bool WantsScreen { get => field; private set => Set(ref field, value); }
+    public bool AllowControl { get => field; set => Set(ref field, value); }
+    public bool AllowChat { get => field; set => Set(ref field, value); }
+
     // Session
 
     public Stage Stage { get => field; private set => Set(ref field, value); }
     public string PeerId { get => field; private set => Set(ref field, value); } = "";
+
+    /// <summary>On the controller while a session is open.</summary>
+    public RemoteViewModel? Remote { get => field; private set => Set(ref field, value); }
+
+    /// <summary>For the sign that the host always sees, for example "123 456 789 can see and control this PC".</summary>
+    public string HostText => _host is not { } host ? ""
+        : host.Allowed.HasFlag(Permissions.Control) ? $"{PeerId} can see and control this PC"
+        : host.Allowed.HasFlag(Permissions.Screen) ? $"{PeerId} can see this PC"
+        : $"{PeerId} is connected to this PC";
+
+    /// <summary>The host can take the mouse and keyboard back, and give them again.</summary>
+    public bool PeerHasControl => _host?.Allowed.HasFlag(Permissions.Control) == true;
+    public bool CanGiveControl => _host is not null && _sessionMode == SessionMode.RemoteControl;
+    public bool CanChat => _host?.Allowed.HasFlag(Permissions.Chat) ?? _remote?.CanChat ?? false;
 
     /// <summary>True if the other PC connects to this one.</summary>
     public bool IsHost { get => field; private set => Set(ref field, value); }
@@ -244,8 +292,10 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         Notice = "";
         _peer = id;
         PeerId = id.ToString();
+        AskedName = "";
         Stage = Stage.Calling;
-        await _client.SendAsync(new Connect(id)); // if the link is gone, the link event resets the stage
+        _sessionMode = Mode;
+        await _client.SendAsync(new Connect(id, Mode, _devices.PcName)); // if the link is gone, the link event resets the stage
     }
 
     public Task AcceptAsync()
@@ -310,12 +360,28 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     public async Task SendAsync()
     {
         var text = Draft.Trim();
-        if (Stage != Stage.InSession || text.Length is 0 or > MaxMessage)
+        if (Stage != Stage.InSession || !CanChat || text.Length is 0 or > MaxMessage)
             return;
         Draft = "";
         AddLine(new ChatLine(text, IsMine: true));
         if (_secure is { } secure)
-            await secure.SendAsync([ChatText, .. Encoding.UTF8.GetBytes(text)]);
+            await secure.SendAsync(new Chat(text).Encode());
+    }
+
+    private async Task ToggleControlAsync()
+    {
+        if (_host is not { } host || !CanGiveControl)
+            return;
+        await host.AllowAsync(host.Allowed ^ Permissions.Control);
+        ShowPermissions();
+    }
+
+    private void ShowPermissions()
+    {
+        Changed(nameof(HostText));
+        Changed(nameof(PeerHasControl));
+        Changed(nameof(CanGiveControl));
+        Changed(nameof(CanChat));
     }
 
     public async ValueTask DisposeAsync()
@@ -334,8 +400,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     /// <summary>Every way out of a session goes through here.</summary>
     private void BecomeIdle(string notice)
     {
+        if (Stage == Stage.InSession)
+            _history.Add(new PastSession(_openedAt, DateTimeOffset.Now - _openedAt, PeerId, AskedName, IsHost, _sessionMode));
         _secure?.Close();
         _secure = null;
+        if (_host is { } host)
+            _ = host.DisposeAsync().AsTask(); // stops the screen and lets go of all keys
+        _host = null;
+        _remote = null;
+        Remote = null;
+        ShowPermissions();
         PasswordInput = "";
         PasswordError = "";
         IsCheckingPassword = false;
@@ -399,8 +473,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             return;
         try
         {
-            if (await secure.ReceiveAsync(data.Bytes) is { } result)
-                await _onUi(() => Handle(secure, result));
+            switch (await secure.ReceiveAsync(data.Bytes))
+            {
+                case Plain plain:
+                    await HandleAsync(secure, SessionMessage.Decode(plain.Bytes));
+                    break;
+                case { } result:
+                    await _onUi(() => Handle(secure, result));
+                    break;
+            }
+        }
+        catch (ProtocolException)
+        {
+            await _onUi(() =>
+            {
+                if (secure == _secure)
+                    _ = EndAsync("The session was closed because the other PC sent something that this version does not understand.");
+            });
         }
         catch (TamperedException)
         {
@@ -412,6 +501,83 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
+    private async Task HandleAsync(SecureSession secure, SessionMessage? message)
+    {
+        if (message is Chat chat)
+            await _onUi(() =>
+            {
+                if (secure == _secure && Stage == Stage.InSession && CanChat)
+                    AddLine(new ChatLine(chat.Text.Length > MaxMessage ? chat.Text[..MaxMessage] : chat.Text, IsMine: false));
+            });
+        else if (message is not null)
+            await (_host?.HandleAsync(message) ?? _remote?.HandleAsync(message) ?? Task.CompletedTask);
+    }
+
+    /// <summary>The password was right: start what the mode and the permissions allow.</summary>
+    private void OpenSession(SecureSession secure)
+    {
+        Messages.Clear();
+        Draft = "";
+        PasswordInput = "";
+        IsCheckingPassword = false;
+        Notice = "";
+        _openedAt = DateTimeOffset.Now;
+        ValueTask<bool> SendAsync(SessionMessage message) => secure.SendAsync(message.Encode());
+        if (IsHost)
+        {
+            var allowed = Permissions.Screen | (AllowControl ? Permissions.Control : 0) | (AllowChat ? Permissions.Chat : 0);
+            var host = new HostSide(_sessionMode, allowed, _devices.OpenScreen, _devices.Codec, _devices.Input, SendAsync);
+            _host = host;
+            _ = host.StartAsync();
+            ShowPermissions();
+        }
+        else
+        {
+            var remote = new RemoteViewModel(_devices.Codec, _sessionMode, SendAsync, _onUi);
+            remote.PropertyChanged += (_, _) => ShowPermissions();
+            _remote = remote;
+            Remote = remote;
+            _ = TickAsync(secure, remote);
+        }
+
+        Stage = Stage.InSession;
+    }
+
+    private async Task TickAsync(SecureSession secure, RemoteViewModel remote)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while (secure == _secure)
+        {
+            await remote.TickAsync();
+            await timer.WaitForNextTickAsync();
+        }
+    }
+
+    private async Task CountDownAsync(uint session)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        while (await timer.WaitForNextTickAsync())
+        {
+            var goesOn = false;
+            await _onUi(() =>
+            {
+                goesOn = Stage == Stage.Asked && _session == session && SecondsLeft > 0;
+                if (goesOn && --SecondsLeft == 0)
+                {
+                    _ = DeclineAsync();
+                    Notice = $"You did not answer {PeerId} in time.";
+                }
+            });
+            if (!goesOn)
+                return;
+        }
+    }
+
+    /// <summary>Removes characters that could make a name look like something else.</summary>
+    private static string Clean(string name) => string.Concat(name.Where(c => !char.IsControl(c)
+        && char.GetUnicodeCategory(c) is not (System.Globalization.UnicodeCategory.Format or System.Globalization.UnicodeCategory.LineSeparator
+            or System.Globalization.UnicodeCategory.ParagraphSeparator))).Trim();
+
     private void Handle(SecureSession secure, SecureEvent e)
     {
         if (secure != _secure)
@@ -419,12 +585,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         switch (e)
         {
             case Opened:
-                Messages.Clear();
-                Draft = "";
-                PasswordInput = "";
-                IsCheckingPassword = false;
-                Notice = "";
-                Stage = Stage.InSession;
+                OpenSession(secure);
                 break;
             case WrongPassword { TriesLeft: 0 }:
                 _ = EndAsync(IsHost
@@ -438,10 +599,6 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 IsCheckingPassword = false;
                 PasswordInput = "";
                 PasswordError = $"Wrong password. {wrong.TriesLeft} tries left.";
-                break;
-            case Plain { Bytes: [ChatText, .. var bytes] }:
-                var text = Encoding.UTF8.GetString(bytes);
-                AddLine(new ChatLine(text.Length > MaxMessage ? text[..MaxMessage] : text, IsMine: false));
                 break;
         }
     }
@@ -478,8 +635,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 _accepted = false;
                 _peer = incoming.Controller;
                 PeerId = incoming.Controller.ToString();
-                Notice = "";
-                Stage = Stage.Asked;
+                ShowRequest(incoming);
                 break;
             // The user of this PC decides, not the server: no session without Accept or Connect.
             case Received { Message: SessionStarted started } when started.Session != _session
@@ -497,6 +653,29 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
     }
 
+    private void ShowRequest(Incoming incoming)
+    {
+        _sessionMode = incoming.Mode;
+        var limit = incoming.Mode.Limit();
+        WantsScreen = limit.HasFlag(Permissions.Screen);
+        WantsControl = limit.HasFlag(Permissions.Control);
+        AllowControl = WantsControl;
+        AllowChat = true;
+        AskedText = incoming.Mode switch
+        {
+            SessionMode.RemoteControl => "Someone wants to see and control this PC.",
+            SessionMode.ViewOnly => "Someone wants to see the screen of this PC.",
+            SessionMode.FilesOnly => "Someone wants to exchange files with this PC.",
+            _ => "Someone wants to chat with you.",
+        };
+        AskedName = Clean(incoming.Name);
+        IsFirstTime = !_history.WasHere(PeerId);
+        SecondsLeft = 30;
+        Notice = "";
+        Stage = Stage.Asked;
+        _ = CountDownAsync(incoming.Session);
+    }
+
     private void StartPasswordCheck()
     {
         // Both sides use what they know themselves, so a lie of the server makes the check fail.
@@ -504,8 +683,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         var session = _session;
         ValueTask<bool> Carry(byte[] bytes) => _client!.SendAsync(new Data(session, bytes));
         var secure = IsHost
-            ? SecureSession.ForHost(new SessionContext(session, Controller: _peer, Host: _me), _guard, Carry)
-            : SecureSession.ForController(new SessionContext(session, Controller: _me, Host: _peer), Carry);
+            ? SecureSession.ForHost(new SessionContext(session, _sessionMode, Controller: _peer, Host: _me), _guard, Carry)
+            : SecureSession.ForController(new SessionContext(session, _sessionMode, Controller: _me, Host: _peer), Carry);
         _secure = secure;
         Notice = "";
         Stage = Stage.Verifying;
@@ -569,18 +748,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         _ => "The session has ended.",
     };
 
-    private bool Set<T>(ref T field, T value, [CallerMemberName] string name = "")
+    protected override void Changed(string name)
     {
-        if (EqualityComparer<T>.Default.Equals(field, value))
-            return false;
-        field = value;
-        Changed(name);
-        return true;
-    }
-
-    private void Changed(string name)
-    {
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+        base.Changed(name);
         foreach (var command in _commands ?? [])
             command.Refresh();
     }

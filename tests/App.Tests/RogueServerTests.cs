@@ -5,6 +5,8 @@ using System.Net.Sockets;
 using DeskFerry.Core;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
+using DeskFerry.Core.Session;
+using DeskFerry.Core.Tests;
 using DeskFerry.Server;
 using DeskFerry.Server.Tests;
 using Xunit;
@@ -24,7 +26,7 @@ public class RogueServerTests : IDisposable
         using var certificate = ServerCertificate.LoadOrCreate(_folder.File("rogue.pfx"));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var app = new MainViewModel(DeviceKey.Create(), new AppSettings(_folder.File("app")), a =>
+        var app = new MainViewModel(DeviceKey.Create(), new AppSettings(_folder.File("app")), new AppDevices("PC", () => new FakeScreen(), new FakeCodec(), new FakeInput()), a =>
         {
             a();
             return Task.CompletedTask;
@@ -69,7 +71,7 @@ public class RogueServerTests : IDisposable
     public async Task A_session_that_the_user_did_not_accept_is_refused()
     {
         var (app, answers) = await RunAgainst(userAccepts: false,
-            new Incoming(5, Stranger),
+            new Incoming(5, Stranger, SessionMode.RemoteControl, ""),
             new SessionStarted(5, Stranger, SessionRole.Host),
             new Data(5, [65]));
         Assert.Empty(app.Messages);
@@ -90,9 +92,9 @@ public class RogueServerTests : IDisposable
     public async Task A_new_request_cannot_push_away_a_session()
     {
         var (app, answers) = await RunAgainst(userAccepts: true,
-            new Incoming(5, Stranger),
+            new Incoming(5, Stranger, SessionMode.RemoteControl, ""),
             new SessionStarted(5, Stranger, SessionRole.Host),
-            new Incoming(9, new DeviceId(333_333_333)));
+            new Incoming(9, new DeviceId(333_333_333), SessionMode.RemoteControl, ""));
         Assert.Equal(new Answer(9, false), answers[^1]);
         Assert.Equal(Stage.Verifying, app.Stage);
         Assert.Equal(Stranger.ToString(), app.PeerId);
@@ -102,7 +104,7 @@ public class RogueServerTests : IDisposable
     public async Task Text_that_is_not_encrypted_is_never_shown()
     {
         var (app, answers) = await RunAgainst(userAccepts: true,
-            new Incoming(5, Stranger),
+            new Incoming(5, Stranger, SessionMode.RemoteControl, ""),
             new SessionStarted(5, Stranger, SessionRole.Host),
             new Data(5, [1, 65]));
         Assert.Empty(app.Messages);
