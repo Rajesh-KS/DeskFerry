@@ -1,0 +1,129 @@
+<UserControl x:Class="DeskFerry.App.RemoteView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:DeskFerry.App"
+             UseLayoutRounding="True">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="ShowIf" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <DockPanel Background="{StaticResource Background}">
+
+        <Border DockPanel.Dock="Top" Background="{StaticResource SideBar}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,0,1" Padding="14,8">
+            <DockPanel LastChildFill="False">
+                <StackPanel VerticalAlignment="Center" Margin="0,0,18,0">
+                    <TextBlock Text="{Binding PeerId}" FontFamily="{StaticResource Display}" FontSize="16" FontWeight="Bold" />
+                    <TextBlock Text="End-to-end encrypted" FontSize="11" Foreground="#6EE7B7" />
+                </StackPanel>
+                <Button Command="{Binding Remote.NextMonitorCommand}" Style="{StaticResource Tool}" ToolTip="Show the next screen"
+                        Visibility="{Binding Remote.HasSeveralMonitors, Converter={StaticResource ShowIf}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource DevicesIcon}" />
+                        <TextBlock Text="{Binding Remote.MonitorText}" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button Command="{Binding Remote.FitCommand}" Style="{StaticResource Tool}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource FitIcon}" />
+                        <TextBlock Margin="8,0,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Text" Value="Fit screen" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Remote.IsFit}" Value="True">
+                                            <Setter Property="Text" Value="Real size" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </StackPanel>
+                </Button>
+                <StackPanel Orientation="Horizontal" Margin="4,0,12,0">
+                    <TextBlock Text="Quality" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                    <RadioButton Content="Auto" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" IsChecked="{Binding Remote.IsAuto}" />
+                    <RadioButton Content="Fast" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" Margin="4,0" IsChecked="{Binding Remote.IsFast}" />
+                    <RadioButton Content="Sharp" Style="{StaticResource ModeTile}" Height="36" Width="58" Focusable="False" IsChecked="{Binding Remote.IsSharp}" />
+                </StackPanel>
+                <Button Click="ToggleChat" Style="{StaticResource Tool}" Visibility="{Binding Remote.CanChat, Converter={StaticResource ShowIf}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource ChatIcon}" />
+                        <TextBlock x:Name="ChatText" Text="Chat" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button Click="ToggleFiles" Style="{StaticResource Tool}" Visibility="{Binding CanSendFiles, Converter={StaticResource ShowIf}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource FilesIcon}" />
+                        <TextBlock Text="Files" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button x:Name="FullScreenButton" Click="ToggleFullScreen" Style="{StaticResource Tool}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource FullIcon}" />
+                        <TextBlock x:Name="FullScreenText" Text="Full screen" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Button>
+                <Button DockPanel.Dock="Right" Content="Disconnect" Command="{Binding DisconnectCommand}" Style="{StaticResource Danger}"
+                        Height="36" Padding="14,0" Focusable="False" />
+            </DockPanel>
+        </Border>
+
+        <Border DockPanel.Dock="Bottom" Background="{StaticResource SideBar}" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,5">
+            <DockPanel LastChildFill="False">
+                <TextBlock Text="{Binding Remote.Status}" FontSize="12" Foreground="{StaticResource Muted}" />
+                <TextBlock x:Name="KeyboardText" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Muted}" />
+            </DockPanel>
+        </Border>
+
+        <Border x:Name="FilesPanel" DockPanel.Dock="Right" Width="430" Visibility="Collapsed" Background="{StaticResource Panel}"
+                BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Padding="14">
+            <app:FilesView />
+        </Border>
+
+        <Border x:Name="ChatPanel" DockPanel.Dock="Right" Width="300" Visibility="Collapsed" Background="{StaticResource Panel}"
+                BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Padding="14">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Heading}" Text="Chat" Margin="0,0,0,10" />
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                    <Button DockPanel.Dock="Right" Content="Send" Command="{Binding SendCommand}" Style="{StaticResource Primary}" Margin="8,0,0,0" Padding="14,0" />
+                    <TextBox Text="{Binding Draft, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}" MaxLength="2000"
+                             Tag="Message" AutomationProperties.Name="Chat message">
+                        <TextBox.InputBindings>
+                            <KeyBinding Key="Return" Command="{Binding SendCommand}" />
+                        </TextBox.InputBindings>
+                    </TextBox>
+                </DockPanel>
+                <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" Focusable="False">
+                    <ItemsControl ItemsSource="{Binding Messages}" Focusable="False" ItemTemplate="{StaticResource ChatBubble}" />
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+
+        <!-- The other screen -->
+        <Grid Background="Black">
+            <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" Focusable="False">
+                <Border x:Name="Surface" Background="Black" Focusable="True" FocusVisualStyle="{x:Null}"
+                        GotKeyboardFocus="StartKeyboard" LostKeyboardFocus="StopKeyboard">
+                    <Image x:Name="Picture" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"
+                           MouseMove="OnMove" MouseDown="OnDown" MouseUp="OnUp" MouseWheel="OnWheel" />
+                </Border>
+            </ScrollViewer>
+            <Border Background="#CC0B1120" CornerRadius="12" Padding="20,14" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Remote.Hint, FallbackValue='', TargetNullValue=''}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="{Binding Remote.Hint}" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Text}" />
+            </Border>
+        </Grid>
+    </DockPanel>
+</UserControl>
