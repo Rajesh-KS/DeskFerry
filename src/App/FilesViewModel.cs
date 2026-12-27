@@ -39,7 +39,7 @@ public sealed class TransferItem : Observable
     public bool IsAsking => _transfer.State == TransferState.Asking;
     public bool IsRunning => _transfer.State == TransferState.Running;
     public bool CanCancel => _transfer.State is TransferState.Running or TransferState.WaitingForThem;
-    public bool CanSendAgain => _transfer.IsSending && _transfer.State is TransferState.Declined or TransferState.Cancelled or TransferState.Failed && _transfer.IsSending;
+    public bool CanSendAgain => _transfer.IsSending && _transfer.State is (TransferState.Declined or TransferState.Cancelled or TransferState.Failed);
     public bool HasFile => _transfer.SavedAs is not null;
 
     public string StatusText => (_transfer.State, _transfer.IsSending) switch

@@ -183,4 +183,43 @@ public class WindowsDeviceTests
                 Native.SendInput(1, [new Native.INPUT { type = 1, u = { ki = new Native.KEYBDINPUT { wScan = scan, dwFlags = 8 | up } } }], Marshal.SizeOf<Native.INPUT>());
         }
     });
+
+    [Fact]
+    public void Copied_text_is_noticed_and_can_be_set() => UiThread.Run(async () =>
+    {
+        using var clipboard = new WindowsClipboard();
+        var copied = new List<string>();
+        clipboard.Copied += copied.Add;
+        await Copy(() => Clipboard.SetText("नमस्ते from a program"));
+        Assert.Equal("नमस्ते from a program", Assert.Single(copied));
+
+        clipboard.Set("from the other PC");
+        await Settle(500);
+        Assert.Equal("from the other PC", Clipboard.GetText());
+
+        copied.Clear();
+        var secret = new DataObject();
+        secret.SetText("password");
+        secret.SetData("ExcludeClipboardContentFromMonitorProcessing", "1");
+        await Copy(() => Clipboard.SetDataObject(secret));
+        Assert.Empty(copied);
+
+        static async Task Copy(Action copy)
+        {
+            for (var tries = 0; ; tries++)
+            {
+                try
+                {
+                    copy();
+                    break;
+                }
+                catch (COMException) when (tries < 20)
+                {
+                    await Task.Delay(50); // busy
+                }
+            }
+
+            await Settle(500);
+        }
+    });
 }

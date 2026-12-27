@@ -26,6 +26,8 @@ public enum Stage
     InSession,
 }
 
+public enum Page { Home, History }
+
 public sealed record ChatLine(string Text, bool IsMine);
 
 /// <summary>
@@ -106,6 +108,15 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public Command DisconnectCommand { get; }
     public Command ToggleControlCommand { get; }
     public Command SendCommand { get; }
+
+    // Pages of the window. A session or its password question covers them.
+
+    public Page Page { get => field; set => Set(ref field, value); } = Page.Home;
+    public bool IsHome { get => Page == Page.Home; set { if (value) Page = Page.Home; } }
+    public bool IsHistory { get => Page == Page.History; set { if (value) Page = Page.History; } }
+    private bool ShowsPages => Stage is not (Stage.Verifying or Stage.InSession);
+    public bool ShowsHome => ShowsPages && IsHome;
+    public bool ShowsHistory => ShowsPages && IsHistory;
 
     // Server
 
@@ -226,7 +237,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>While a session is open.</summary>
     public FilesViewModel? Files { get => field; private set => Set(ref field, value); }
 
-    public IReadOnlyList<PastSession> History => _history.All;
+    public IReadOnlyList<HistoryItem> History => [.. _history.All.Select(HistoryItem.From)];
+    public bool IsHistoryEmpty => _history.All.Count == 0;
 
     private bool Has(Permissions permission) => (_host?.Allowed ?? _remote?.Allowed ?? Permissions.None).HasFlag(permission);
 
@@ -430,6 +442,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         {
             _history.Add(new PastSession(_openedAt, DateTimeOffset.Now - _openedAt, PeerId, AskedName, IsHost, _sessionMode));
             Changed(nameof(History));
+            Changed(nameof(IsHistoryEmpty));
         }
 
         _secure?.Close();
@@ -734,6 +747,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     {
         // Both sides use what they know themselves, so a lie of the server makes the check fail.
         IsHost = Stage == Stage.Asked;
+        Page = Page.Home;
         var session = _session;
         ValueTask<bool> Carry(byte[] bytes) => _client!.SendAsync(new Data(session, bytes));
         var secure = IsHost
@@ -805,6 +819,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     protected override void Changed(string name)
     {
         base.Changed(name);
+        if (name is nameof(Stage) or nameof(Page))
+            foreach (var page in (string[])[nameof(IsHome), nameof(IsHistory), nameof(ShowsHome), nameof(ShowsHistory)])
+                base.Changed(page);
         foreach (var command in _commands ?? [])
             command.Refresh();
     }

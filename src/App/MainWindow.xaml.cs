@@ -12,6 +12,7 @@ public partial class MainWindow : Window
     private readonly MainViewModel _model;
     private RequestWindow? _request;
     private HostSign? _sign;
+    private FileQuestionWindow? _fileQuestion;
     private WindowState _before;
 
     public MainWindow(MainViewModel model)
@@ -28,16 +29,43 @@ public partial class MainWindow : Window
     /// <summary>The windows that belong to this one, for tests.</summary>
     internal Window? Request => _request;
     internal Window? Sign => _sign;
+    internal Window? FileQuestion => _fileQuestion;
 
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
         _request?.Close();
         _sign?.Close();
+        _fileQuestion?.Close();
+    }
+
+    /// <summary>A window for each file that needs a yes or no, as long as there is one.</summary>
+    private void FollowFiles()
+    {
+        if (_model.Files is not { } files)
+        {
+            _fileQuestion?.Close();
+            return;
+        }
+
+        files.Questions.CollectionChanged += (_, _) =>
+        {
+            if (files.Questions.Count == 0)
+                _fileQuestion?.Close();
+            else if (_fileQuestion is null)
+            {
+                _fileQuestion = new FileQuestionWindow(_model);
+                _fileQuestion.Closed += (_, _) => _fileQuestion = null;
+                _fileQuestion.Show();
+                SystemSounds.Exclamation.Play();
+            }
+        };
     }
 
     private void FollowStage(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.Files))
+            FollowFiles();
         if (e.PropertyName != nameof(MainViewModel.Stage))
             return;
 

@@ -40,7 +40,9 @@ public partial class App : Application
             return;
         }
 
-        var devices = new AppDevices(Environment.MachineName, () => new GdiScreen(), new JpegCodec(), new WindowsInput());
+        var devices = new AppDevices(Environment.MachineName,
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DeskFerry"),
+            () => new GdiScreen(), new JpegCodec(), new WindowsInput(), new WindowsClipboard());
         var model = new MainViewModel(key, settings, devices, action => Dispatcher.InvokeAsync(action).Task);
         new MainWindow(model).Show();
         await model.StartAsync();

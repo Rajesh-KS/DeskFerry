@@ -1,6 +1,7 @@
 <UserControl x:Class="DeskFerry.App.RemoteView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:DeskFerry.App"
              UseLayoutRounding="True">
     <UserControl.Resources>
         <ResourceDictionary>
@@ -54,6 +55,12 @@
                         <TextBlock x:Name="ChatText" Text="Chat" Margin="8,0,0,0" />
                     </StackPanel>
                 </Button>
+                <Button Click="ToggleFiles" Style="{StaticResource Tool}" Visibility="{Binding CanSendFiles, Converter={StaticResource ShowIf}}">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Icon}" Data="{StaticResource FilesIcon}" />
+                        <TextBlock Text="Files" Margin="8,0,0,0" />
+                    </StackPanel>
+                </Button>
                 <Button x:Name="FullScreenButton" Click="ToggleFullScreen" Style="{StaticResource Tool}">
                     <StackPanel Orientation="Horizontal">
                         <Path Style="{StaticResource Icon}" Data="{StaticResource FullIcon}" />
@@ -70,6 +77,11 @@
                 <TextBlock Text="{Binding Remote.Status}" FontSize="12" Foreground="{StaticResource Muted}" />
                 <TextBlock x:Name="KeyboardText" DockPanel.Dock="Right" FontSize="12" Foreground="{StaticResource Muted}" />
             </DockPanel>
+        </Border>
+
+        <Border x:Name="FilesPanel" DockPanel.Dock="Right" Width="430" Visibility="Collapsed" Background="{StaticResource Panel}"
+                BorderBrush="{StaticResource Line}" BorderThickness="1,0,0,0" Padding="14">
+            <app:FilesView />
         </Border>
 
         <Border x:Name="ChatPanel" DockPanel.Dock="Right" Width="300" Visibility="Collapsed" Background="{StaticResource Panel}"

@@ -60,6 +60,7 @@ public partial class RemoteView : UserControl
         _bitmap = null;
         Picture.Source = null;
         ChatPanel.Visibility = Visibility.Collapsed;
+        FilesPanel.Visibility = Visibility.Collapsed;
         ChatText.Text = "Chat";
         if (remote is null)
         {
@@ -205,6 +206,14 @@ public partial class RemoteView : UserControl
         var show = ChatPanel.Visibility != Visibility.Visible;
         ChatPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         ChatText.Text = "Chat";
+        if (!show)
+            Surface.Focus();
+    }
+
+    private void ToggleFiles(object sender, RoutedEventArgs e)
+    {
+        var show = FilesPanel.Visibility != Visibility.Visible;
+        FilesPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         if (!show)
             Surface.Focus();
     }

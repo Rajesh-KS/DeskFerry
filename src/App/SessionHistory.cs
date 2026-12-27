@@ -7,6 +7,22 @@ namespace DeskFerry.App;
 /// <param name="IsHost">True if the other PC connected to this one.</param>
 public sealed record PastSession(DateTimeOffset Start, TimeSpan Length, string PeerId, string PeerName, bool IsHost, SessionMode Mode);
 
+/// <summary>One line on the history page.</summary>
+public sealed record HistoryItem(string Who, string What, string When, string Length)
+{
+    public static HistoryItem From(PastSession s) => new(
+        s.PeerName.Length > 0 ? $"{s.PeerId}   {s.PeerName}" : s.PeerId,
+        (s.IsHost ? "Connected to this PC" : "You connected") + ", " + s.Mode switch
+        {
+            SessionMode.RemoteControl => "remote control",
+            SessionMode.ViewOnly => "view only",
+            SessionMode.FilesOnly => "files only",
+            _ => "chat only",
+        },
+        s.Start.LocalDateTime.ToString("g"),
+        s.Length.TotalMinutes < 1 ? $"{s.Length.TotalSeconds:0} s" : $"{(int)s.Length.TotalHours}:{s.Length.Minutes:00}:{s.Length.Seconds:00}");
+}
+
 /// <summary>The sessions of this PC, one JSON line for each. The file never leaves the PC.</summary>
 public sealed class SessionHistory
 {

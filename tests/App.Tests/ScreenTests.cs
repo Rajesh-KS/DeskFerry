@@ -59,7 +59,7 @@ public class ScreenTests
         await mine.Model.ConnectAsync();
         await other.Until(m => m.Stage == Stage.Asked);
         await mine.Expect("3-calling", [$"Waiting for {other.Model.MyId}…  Cancel"], ["Connect"]);
-        await other.Expect("4-asked", ["Connection request", mine.Model.MyId, "TEST-PC", "First time", "Mouse + keyboard", "Chat", "Accept", "Decline"], [],
+        await other.Expect("4-asked", ["Connection request", mine.Model.MyId, "TEST-PC", "First time", "Mouse + keyboard", "Clipboard", "Files (asks each time)", "Look into folders", "Chat", "Accept", "Decline"], [],
             other.Window.Request);
 
         await other.Model.AcceptAsync();
@@ -106,10 +106,59 @@ public class ScreenTests
         var card = (FrameworkElement)other.Window.FindName("SessionCard");
         Assert.InRange(card.TranslatePoint(new Point(0, card.ActualHeight), root).Y, root.ActualHeight - 30, root.ActualHeight);
 
+        // A file: the question on the host, then the finished transfer on both sides.
+        var sent = folder.File("printer-driver.zip");
+        await File.WriteAllBytesAsync(sent, new byte[300_000]);
+        mine.Model.Files!.Send([sent]);
+        await other.Until(_ => other.Window.FileQuestion is not null);
+        await other.Expect("10-file-question", ["printer-driver.zip", "293 KB", "Allow", "Decline"], [], other.Window.FileQuestion);
+        other.Model.Files!.Questions[0].AllowCommand.Execute(null);
+        await other.Until(m => m.Files!.Transfers[0].HasFile);
+        await mine.Until(m => m.Files!.Transfers[0].StatusText == "Sent");
+        await other.Expect("11-host-files", ["Files", "Drop files here to send", "printer-driver.zip", "Open folder"], ["Their folders"]);
+        Assert.Null(other.Window.FileQuestion);
+
         await other.Model.DisconnectAsync();
         await mine.Until(m => m.Stage == Stage.Idle);
-        await mine.Expect("10-ended", ["The session has ended.", "Connect"], ["Disconnect", "End-to-end encrypted"]);
+        await mine.Expect("12-ended", ["The session has ended.", "Connect"], ["Disconnect", "End-to-end encrypted"]);
         Assert.Null(other.Window.Sign);
+        other.Model.Page = Page.History;
+        await other.Expect("13-history", ["Session history", $"{mine.Model.MyId}   TEST-PC", "Connected to this PC, remote control"], ["This PC"]);
+        other.Model.Page = Page.Home;
+
+        // Files only, with the folders of the host.
+        mine.Model.Mode = SessionMode.FilesOnly;
+        await mine.Model.ConnectAsync();
+        await other.Until(m => m.Stage == Stage.Asked);
+        other.Model.AllowBrowse = true;
+        await other.Model.AcceptAsync();
+        await mine.Until(m => m.Stage == Stage.Verifying);
+        mine.Model.PasswordInput = other.Model.Password;
+        await mine.Model.EnterPasswordAsync();
+        await mine.Until(m => m.CanBrowse && m.Files?.Items.Count > 0);
+        await mine.Expect("14-files-only", ["Their folders", "Drives and usual folders", @"C:\", "Copy to this PC"], ["This PC"]);
+
+        await mine.Model.Files!.OpenAsync(folder.Path);
+        await mine.Until(m => m.Files!.Items.Any(i => i.Name == "printer-driver.zip"));
+        await mine.Expect("15-open-folder", [folder.Path, "printer-driver.zip"], []);
+        await mine.Model.Files!.CopyHereAsync(mine.Model.Files.Items.First(i => i.Name == "printer-driver.zip"));
+        await other.Until(m => m.Files!.Questions.Count == 1);
+        Assert.Contains(sent, other.Model.Files!.Questions[0].AskText);
+        other.Model.Files!.Questions[0].AllowCommand.Execute(null);
+        await mine.Until(m => m.Files!.Transfers.Any(t => t.HasFile));
+        var saved = mine.Model.Files!.Transfers.First(t => t.HasFile).SavedAs!;
+        Assert.Equal(300_000, new FileInfo(saved).Length);
+        Assert.Contains("ZoneId=3", await File.ReadAllTextAsync(saved + ":Zone.Identifier"));
+
+        // And into a folder that the controller chose
+        var target = Directory.CreateDirectory(folder.File("target")).FullName;
+        await mine.Model.Files!.OpenAsync(target);
+        mine.Model.Files!.SendToOpenFolder([sent]);
+        await other.Until(m => m.Files!.Questions.Count == 1);
+        Assert.Contains(target, other.Model.Files!.Questions[0].AskText);
+        other.Model.Files!.Questions[0].AllowCommand.Execute(null);
+        await other.Until(_ => File.Exists(Path.Combine(target, "printer-driver.zip")));
+        await mine.Model.DisconnectAsync();
 
         Assert.Equal("", bindingErrors.ToString());
     });

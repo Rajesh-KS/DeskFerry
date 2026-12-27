@@ -34,21 +34,42 @@
         </Border>
 
         <TextBlock Style="{StaticResource Small}" Margin="0,16,0,8" Text="Choose what they can use" />
-        <UniformGrid Rows="1" Margin="-4,0">
-            <CheckBox Style="{StaticResource PermissionTile}" Margin="4,0" IsChecked="{Binding AllowControl}"
+        <WrapPanel Margin="-4,0">
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowControl}"
                       Visibility="{Binding WantsControl, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Mouse and keyboard">
                 <StackPanel Orientation="Horizontal">
                     <Path Style="{StaticResource Icon}" Data="{StaticResource MouseIcon}" />
                     <TextBlock Text="Mouse + keyboard" Margin="9,0,0,0" />
                 </StackPanel>
             </CheckBox>
-            <CheckBox Style="{StaticResource PermissionTile}" Margin="4,0" IsChecked="{Binding AllowChat}" AutomationProperties.Name="Chat">
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowClipboard}"
+                      Visibility="{Binding WantsControl, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Clipboard">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource CopyIcon}" />
+                    <TextBlock Text="Clipboard" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowFiles}"
+                      Visibility="{Binding WantsFiles, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Files (asks each time)">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource FilesIcon}" />
+                    <TextBlock Text="Files (asks each time)" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowBrowse}"
+                      Visibility="{Binding WantsFiles, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Look into folders">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource DevicesIcon}" />
+                    <TextBlock Text="Look into folders" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowChat}" AutomationProperties.Name="Chat">
                 <StackPanel Orientation="Horizontal">
                     <Path Style="{StaticResource Icon}" Data="{StaticResource ChatIcon}" />
                     <TextBlock Text="Chat" Margin="9,0,0,0" />
                 </StackPanel>
             </CheckBox>
-        </UniformGrid>
+        </WrapPanel>
 
         <Border Background="#1E1A10" BorderBrush="#8A6A1F" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,16,0,0">
             <StackPanel>
