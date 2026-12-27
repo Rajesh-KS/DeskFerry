@@ -15,6 +15,7 @@ internal sealed class DirectSender
     private const double SmallestWindow = 4 * Datagram;
     private static readonly TimeSpan FirstGuess = TimeSpan.FromMilliseconds(200);
     private static readonly TimeSpan ShortestTimeout = TimeSpan.FromMilliseconds(40);
+    private static readonly TimeSpan ShortStop = TimeSpan.FromMilliseconds(25); // of a busy PC, or in a Wi-Fi
 
     private readonly record struct Piece(ulong Offset, int Length);
 
@@ -32,10 +33,10 @@ internal sealed class DirectSender
     private int _bytesOnTheWay;
     private double _window = 32 * Datagram;
     private double _slowStartEnd = double.MaxValue;
-    private double _windowBefore = double.MaxValue, _slowStartEndBefore = double.MaxValue;
-    private int _lostInJam;
+    private (double Window, double SlowStartEnd, ulong ReducedAt)? _beforeJam;
+    private int _jam, _lostInJam;
     private int _lostAfterPackets = 3; // more on networks that mix up the order
-    private readonly HashSet<ulong> _givenUp = []; // packets that seem to be lost
+    private readonly Dictionary<ulong, int> _givenUp = []; // packets that seem to be lost, and in which jam
     private ulong _reducedAt; // losses of older packets belong to the same jam
     private TimeSpan _smooth = FirstGuess, _variance = FirstGuess / 2, _shortest = TimeSpan.MaxValue;
     private bool _isMeasured;
@@ -99,24 +100,28 @@ internal sealed class DirectSender
         var wasFull = _bytesOnTheWay + 2 * Datagram > _window;
         _bytesOnTheWay -= bytes;
         _timeouts = 0;
-        if (newest >= _reducedAt && wasFull)
-            Grow(bytes);
         FindLost(newest.Value, now);
+        if (newest >= _reducedAt && wasFull)
+            Grow(bytes); // not together with a loss
         Forget();
     }
 
     /// <summary>A packet was only late, not lost: wait longer from now on. If that is true for all of them, there was no jam.</summary>
     private void CheckGivenUp(Ack ack)
     {
-        var late = _givenUp.RemoveWhere(number => ack.Ranges.Any(r => r.Start <= number && number < r.End));
-        if (late == 0)
+        var late = _givenUp.Where(p => ack.Ranges.Any(r => r.Start <= p.Key && p.Key < r.End)).ToArray();
+        if (late.Length == 0)
             return;
+        foreach (var (number, _) in late)
+            _givenUp.Remove(number);
         _lostAfterPackets = Math.Min(_lostAfterPackets * 2, 48);
-        if ((_lostInJam -= late) > 0 || _windowBefore == double.MaxValue)
+        _lostInJam -= late.Count(p => p.Value == _jam);
+        if (_lostInJam > 0 || _beforeJam is not { } before)
             return;
-        _window = Math.Max(_window, _windowBefore);
-        _slowStartEnd = Math.Min(_slowStartEndBefore, _window); // but no more doubling, or the next jam is a real one
-        _windowBefore = double.MaxValue;
+        _window = Math.Max(_window, before.Window);
+        _slowStartEnd = Math.Min(before.SlowStartEnd, _window); // but no more doubling
+        _reducedAt = before.ReducedAt; // a real loss among the same packets still counts
+        _beforeJam = null;
     }
 
     /// <summary>When <see cref="CheckTime"/> must be called, or null.</summary>
@@ -166,7 +171,7 @@ internal sealed class DirectSender
         return messages;
     }
 
-    private TimeSpan Timeout => Max(_smooth + 4 * _variance, ShortestTimeout) * Math.Pow(2, Math.Min(_timeouts, 5));
+    private TimeSpan Timeout => (Max(_smooth + 4 * _variance, ShortestTimeout) + ShortStop) * Math.Pow(2, Math.Min(_timeouts, 5));
     private double BytesPerSecond => 1.25 * _window / Math.Max(_smooth.TotalSeconds, 0.001);
     private bool HasWork => _again.Count > 0 || _next < Math.Min(_written, _credit);
 
@@ -238,7 +243,8 @@ internal sealed class DirectSender
     {
         if (number < _reducedAt)
             return;
-        (_windowBefore, _slowStartEndBefore, _lostInJam) = (_window, _slowStartEnd, 0);
+        _beforeJam = (_window, _slowStartEnd, _reducedAt);
+        (_jam, _lostInJam) = (_jam + 1, 0);
         _reducedAt = _onTheWay.Last!.Value.Number + 1;
         _window = Math.Max(window, SmallestWindow);
         _slowStartEnd = _window;
@@ -249,8 +255,10 @@ internal sealed class DirectSender
         _again.Enqueue(node.Value.Piece);
         if (_givenUp.Count >= 1000)
             _givenUp.Clear();
-        _givenUp.Add(node.Value.Number);
-        _lostInJam++;
+        var isInJam = node.Value.Number < _reducedAt;
+        _givenUp[node.Value.Number] = isInJam ? _jam : -1;
+        if (isInJam)
+            _lostInJam++;
         _onTheWay.Remove(node);
         _bytesOnTheWay -= Datagram;
     }

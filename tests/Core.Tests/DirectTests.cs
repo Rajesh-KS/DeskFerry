@@ -18,6 +18,9 @@ internal sealed class BadNetwork
     public int QueueBytes { get; set; } = 100_000;
     public bool IsCut { get; set; }
 
+    /// <summary>Now and then nothing arrives for this time, as on a busy PC or in a bad Wi-Fi.</summary>
+    public TimeSpan Stalls { get; set; }
+
     /// <summary>Who can reach whom. Everybody, if it is not set.</summary>
     public Func<IPEndPoint, IPEndPoint, bool> Reaches { get; set; } = (_, _) => true;
     public int Dropped;
@@ -101,7 +104,7 @@ internal sealed class BadNetwork
                         target.Incoming.Writer.TryWrite((next.Datagram, next.From));
                 }
 
-            await Task.Delay(1);
+            await Task.Delay(Stalls > TimeSpan.Zero && _random.Next(100) == 0 ? Stalls : TimeSpan.FromMilliseconds(1));
         }
     }
 

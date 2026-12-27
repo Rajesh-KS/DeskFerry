@@ -71,6 +71,8 @@ public sealed class WindowsScreen : IScreenSource
     {
         if (_desktop?.Follow() == true)
             CloseCard(); // it belongs to the other desktop
+        if (_desktop is { IsThere: false })
+            return CaptureResult.Hidden;
 
         // On the lock screen and for security prompts Windows switches to a desktop that we may not open.
         var desktop = OpenInputDesktop(0, false, access: 1);

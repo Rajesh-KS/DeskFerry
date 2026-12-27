@@ -13,8 +13,8 @@ namespace DeskFerry.Windows;
 
 /// <summary>JPEG with the codec that is part of Windows.</summary>
 /// <remarks>
-/// The classes of WPF create hidden resources for every thread that uses them. So all decoding
-/// happens on one thread of our own, and encoding on the thread of the screen.
+/// The classes of WPF create a hidden window for every thread that uses them, and a thread with a window
+/// cannot follow to the desktop of the lock screen. So everything happens on one thread of our own.
 /// </remarks>
 public sealed class JpegCodec : IPictureCodec, IDisposable
 {
@@ -33,23 +33,30 @@ public sealed class JpegCodec : IPictureCodec, IDisposable
         for (var row = 0; row < rect.Height; row++)
             picture.Pixels.AsSpan((rect.Y + row) * picture.Stride + rect.X * 4, stride).CopyTo(pixels.AsSpan(row * stride));
 
-        var encoder = new JpegBitmapEncoder { QualityLevel = quality };
-        encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(rect.Width, rect.Height, 96, 96, PixelFormats.Bgr32, null, pixels, stride)));
-        using var stream = new MemoryStream();
-        encoder.Save(stream);
-        return stream.ToArray();
+        return OnOwnThread(() =>
+        {
+            var encoder = new JpegBitmapEncoder { QualityLevel = quality };
+            encoder.Frames.Add(BitmapFrame.Create(BitmapSource.Create(rect.Width, rect.Height, 96, 96, PixelFormats.Bgr32, null, pixels, stride)));
+            using var stream = new MemoryStream();
+            encoder.Save(stream);
+            return stream.ToArray();
+        });
     }
 
-    public byte[] Decode(byte[] image, int width, int height)
+    public byte[] Decode(byte[] image, int width, int height) => OnOwnThread(() => DecodeHere(image, width, height));
+
+    public void Dispose() => _work.CompleteAdding();
+
+    private byte[] OnOwnThread(Func<byte[]> job)
     {
-        byte[] pixels = [];
+        byte[] result = [];
         ExceptionDispatchInfo? problem = null;
         using var done = new ManualResetEventSlim();
         _work.Add(() =>
         {
             try
             {
-                pixels = DecodeHere(image, width, height);
+                result = job();
             }
             catch (Exception e)
             {
@@ -62,10 +69,8 @@ public sealed class JpegCodec : IPictureCodec, IDisposable
         });
         done.Wait();
         problem?.Throw();
-        return pixels;
+        return result;
     }
-
-    public void Dispose() => _work.CompleteAdding();
 
     private static byte[] DecodeHere(byte[] image, int width, int height)
     {

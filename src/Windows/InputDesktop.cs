@@ -13,21 +13,26 @@ internal sealed class InputDesktop : IDisposable
     private nint _desktop;
     private string _name = "";
 
+    /// <summary>This thread is on the desktop that is shown now.</summary>
+    public bool IsThere { get; private set; }
+
     /// <summary>Attaches this thread to the desktop that is shown now. True if that is another one than before.</summary>
     public bool Follow()
     {
         var desktop = OpenInputDesktop(0, false, EverythingAllowed);
+        IsThere = false;
         if (desktop == 0)
             return false;
         var name = NameOf(desktop);
-        if (name == _name || !SetThreadDesktop(desktop))
+        IsThere = name == _name;
+        if (IsThere || !SetThreadDesktop(desktop))
         {
             CloseDesktop(desktop);
             return false;
         }
 
         var old = _desktop;
-        (_desktop, _name) = (desktop, name);
+        (_desktop, _name, IsThere) = (desktop, name, true);
         if (old != 0)
             CloseDesktop(old);
         return true;
