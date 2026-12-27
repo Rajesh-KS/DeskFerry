@@ -1,0 +1,14 @@
+<Window x:Class="DeskFerry.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="960" Height="640" MinWidth="640" MinHeight="420"
+        WindowStartupLocation="CenterScreen"
+        Background="#070B14" Foreground="#E8EEF9" FontFamily="Segoe UI">
+    <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock x:Name="TitleText" FontSize="32" FontWeight="Bold"
+                   Foreground="#22D3EE" HorizontalAlignment="Center" />
+        <TextBlock Margin="0,12,0,0" FontSize="14" Foreground="#93A4C3"
+                   HorizontalAlignment="Center"
+                   Text="Early build. Connecting is not available yet." />
+    </StackPanel>
+</Window>
