@@ -3,6 +3,7 @@
     <Project Path="src/App/DeskFerry.App.csproj" />
     <Project Path="src/Core/DeskFerry.Core.csproj" />
     <Project Path="src/Server/DeskFerry.Server.csproj" />
+    <Project Path="src/Windows/DeskFerry.Windows.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/App.Tests/DeskFerry.App.Tests.csproj" />

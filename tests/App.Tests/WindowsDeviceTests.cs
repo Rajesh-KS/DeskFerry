@@ -1,0 +1,186 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+using DeskFerry.Core.Protocol;
+using DeskFerry.Core.Screen;
+using DeskFerry.Core.Session;
+using DeskFerry.Windows;
+using Xunit;
+
+namespace DeskFerry.App.Tests;
+
+/// <summary>The parts that talk to Windows, on the real screen with the real mouse and keyboard.</summary>
+[Collection("Screen")]
+public class WindowsDeviceTests
+{
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Native.POINT point);
+    [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+
+    private static Picture Take(GdiScreen screen, MonitorInfo monitor)
+    {
+        var picture = new Picture(monitor.Width, monitor.Height);
+        Assert.True(screen.Capture(monitor, picture, drawCursor: false));
+        return picture;
+    }
+
+    private static Window Show(Color colour, object? content = null)
+    {
+        var window = new Window
+        {
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Topmost = true, Left = 100, Top = 120, Width = 300, Height = 200,
+            Background = new SolidColorBrush(colour), Content = content,
+        };
+        window.Show();
+        window.Activate();
+        return window;
+    }
+
+    private static async Task Settle(int milliseconds = 300)
+    {
+        await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+        await Task.Delay(milliseconds);
+    }
+
+    [Fact]
+    public void The_screen_shows_what_is_on_it() => UiThread.Run(async () =>
+    {
+        using var screen = new GdiScreen();
+        var monitors = screen.Monitors();
+        Assert.True(monitors.Length > 0 && monitors[0].IsPrimary);
+        Assert.True(monitors[0] is { Width: >= 640, Height: >= 480, X: 0, Y: 0 });
+
+        var window = Show(Color.FromRgb(20, 160, 90));
+        await Settle(600);
+        var corner = window.PointToScreen(new Point(150, 100));
+        var picture = Take(screen, monitors[0]);
+        var at = ((int)corner.Y * picture.Width + (int)corner.X) * 4;
+        Assert.Equal((90, 160, 20), (picture.Pixels[at], picture.Pixels[at + 1], picture.Pixels[at + 2]));
+        window.Close();
+    });
+
+    [Fact]
+    public void A_picture_survives_compression()
+    {
+        using var codec = new JpegCodec();
+        var picture = new Picture(200, 150);
+        for (var i = 0; i < picture.Pixels.Length; i += 4)
+            (picture.Pixels[i], picture.Pixels[i + 1], picture.Pixels[i + 2]) = (200, 100, (byte)(i / 4 % 200));
+        var rect = new ScreenRect(64, 64, 100, 50);
+        var image = codec.Encode(picture, rect, 90);
+        Assert.InRange(image.Length, 100, 100 * 50 * 4 / 2);
+
+        var pixels = codec.Decode(image, 100, 50);
+        Assert.Equal(100 * 50 * 4, pixels.Length);
+        var middle = (25 * 100 + 50) * 4; // is (114, 89) in the big picture
+        Assert.InRange(pixels[middle], 190, 210);
+        Assert.InRange(pixels[middle + 1], 90, 110);
+        Assert.InRange(pixels[middle + 2], 104, 124);
+    }
+
+    [Fact]
+    public void A_broken_image_is_refused_and_does_not_stop_the_next_one()
+    {
+        using var codec = new JpegCodec();
+        var image = codec.Encode(new Picture(64, 64), new ScreenRect(0, 0, 64, 64), 80);
+        Assert.Throws<ProtocolException>(() => codec.Decode([], 64, 64));
+        Assert.Throws<ProtocolException>(() => codec.Decode([1, 2, 3, 4], 64, 64));
+        Assert.Throws<ProtocolException>(() => codec.Decode(image, 65, 64));
+        Assert.Equal(64 * 64 * 4, codec.Decode(image, 64, 64).Length);
+    }
+
+    [Fact]
+    public void The_mouse_position_is_exact_for_every_pixel()
+    {
+        foreach (var size in new[] { 800, 1366, 1920, 2560, 3286, 3840, 7680 })
+            for (var pixel = 0; pixel < size; pixel++)
+                Assert.Equal(pixel, (int)((long)WindowsInput.Normalize(pixel - 1000, -1000, size) * size / 65536));
+    }
+
+    [Fact]
+    public void The_mouse_goes_where_it_is_sent()
+    {
+        using var screen = new GdiScreen();
+        var monitor = screen.Monitors()[0];
+        var input = new WindowsInput();
+        foreach (var (x, y) in new[] { (0, 0), (101, 203), (640, 479), (monitor.Width - 1, monitor.Height - 1) })
+        {
+            input.Do(new Core.Session.MouseMove(0, x, y), monitor);
+            Thread.Sleep(50);
+            Assert.True(GetCursorPos(out var at));
+            Assert.Equal((x, y), (at.X, at.Y));
+        }
+    }
+
+    [Fact]
+    public void Clicks_and_keys_reach_a_window() => UiThread.Run(async () =>
+    {
+        using var screen = new GdiScreen();
+        var monitor = screen.Monitors()[0];
+        var input = new WindowsInput();
+        var box = new TextBox { FontSize = 30 };
+        var window = Show(Colors.White, box);
+        var wheel = 0;
+        window.PreviewMouseWheel += (_, e) => wheel += e.Delta;
+        await Settle(600);
+
+        var middle = box.PointToScreen(new Point(100, 60));
+        input.Do(new Core.Session.MouseMove(0, (int)middle.X, (int)middle.Y), monitor);
+        input.Do(new Core.Session.MouseButton(PointerButton.Left, true), null);
+        input.Do(new Core.Session.MouseButton(PointerButton.Left, false), null);
+        await Settle();
+        Assert.True(box.IsKeyboardFocused, "the click did not arrive");
+
+        foreach (var scan in new[] { 0x23, 0x17 }) // the places of H and I
+        {
+            input.Do(new Core.Session.Key(scan, 0, false, true), null);
+            input.Do(new Core.Session.Key(scan, 0, false, false), null);
+        }
+
+        input.Do(new Core.Session.MouseWheel(-120, false), null);
+        await Settle();
+        Assert.Equal("hi", box.Text);
+        Assert.Equal(-120, wheel);
+
+        const int shift = 0x2A;
+        input.Do(new Core.Session.Key(shift, 0x10, false, true), null);
+        await Settle();
+        Assert.True(GetAsyncKeyState(0x10) < 0, "shift is not down");
+        input.ReleaseAll();
+        await Settle();
+        Assert.False(GetAsyncKeyState(0x10) < 0, "shift is still down");
+        window.Close();
+    });
+
+    [Fact]
+    public void While_controlling_the_keys_do_not_reach_this_pc() => UiThread.Run(async () =>
+    {
+        var box = new TextBox();
+        var window = Show(Colors.White, box);
+        box.Focus();
+        await Settle(600);
+        var keys = new List<Core.Session.Key>();
+        using (new KeyboardHook(keys.Add))
+        {
+            Press(0x23);
+            await Settle();
+            Assert.Equal(new[] { new Core.Session.Key(0x23, 0x48, false, true), new Core.Session.Key(0x23, 0x48, false, false) }, keys.ToArray());
+            Assert.Equal("", box.Text);
+        }
+
+        Press(0x23);
+        await Settle();
+        Assert.Equal(2, keys.Count);
+        Assert.Equal("h", box.Text);
+        window.Close();
+
+        // As if from a real keyboard: without the mark of our own input.
+        static void Press(short scan)
+        {
+            foreach (var up in new[] { 0, 2 })
+                Native.SendInput(1, [new Native.INPUT { type = 1, u = { ki = new Native.KEYBDINPUT { wScan = scan, dwFlags = 8 | up } } }], Marshal.SizeOf<Native.INPUT>());
+        }
+    });
+}

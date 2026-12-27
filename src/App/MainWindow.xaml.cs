@@ -1,8 +1,8 @@
 using System.ComponentModel;
+using System.Media;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
 using System.Windows.Threading;
 
 namespace DeskFerry.App;
@@ -10,6 +10,9 @@ namespace DeskFerry.App;
 public partial class MainWindow : Window
 {
     private readonly MainViewModel _model;
+    private RequestWindow? _request;
+    private HostSign? _sign;
+    private WindowState _before;
 
     public MainWindow(MainViewModel model)
     {
@@ -18,24 +21,75 @@ public partial class MainWindow : Window
         InitializeComponent();
         model.PropertyChanged += FollowStage;
         model.Messages.CollectionChanged += (_, _) => MessageScroll.ScrollToEnd();
-        SourceInitialized += (_, _) => DarkenTitleBar();
+        RemoteScreen.FullScreenChanged += SetFullScreen;
+        SourceInitialized += (_, _) => TitleBar.Darken(this);
+    }
+
+    /// <summary>The windows that belong to this one, for tests.</summary>
+    internal Window? Request => _request;
+    internal Window? Sign => _sign;
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        _request?.Close();
+        _sign?.Close();
     }
 
     private void FollowStage(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(MainViewModel.Stage))
             return;
-        if (_model.Stage == Stage.Asked)
+
+        if (_model.Stage == Stage.Asked && _request is null)
         {
-            // Someone wants to connect: bring the window up so that the request is not missed.
+            _request = new RequestWindow(_model);
+            _request.Show();
+            SystemSounds.Exclamation.Play();
+        }
+        else if (_model.Stage != Stage.Asked && _request is { } request)
+        {
+            _request = null;
+            request.Close();
+        }
+
+        // Whoever is connected to this PC is always shown, also when this window is minimized.
+        var isHosting = _model.Stage == Stage.InSession && _model.IsHost;
+        if (isHosting && _sign is null)
+        {
+            _sign = new HostSign(_model);
+            _sign.Show();
+        }
+        else if (!isHosting && _sign is { } sign)
+        {
+            _sign = null;
+            sign.Close();
+        }
+
+        if (_model.Stage == Stage.Verifying)
+        {
+            // The password is needed now, on both PCs.
             if (WindowState == WindowState.Minimized)
                 WindowState = WindowState.Normal;
             Activate();
+            if (!_model.IsHost)
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () => PasswordBox.Focus());
         }
-        else if (_model.Stage == Stage.Verifying && !_model.IsHost)
+    }
+
+    private void SetFullScreen(bool full)
+    {
+        if (full)
         {
-            // Wait until the box is visible.
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => PasswordBox.Focus());
+            _before = WindowState;
+            WindowStyle = WindowStyle.None;
+            WindowState = WindowState.Normal; // otherwise the taskbar stays visible
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            WindowState = _before;
         }
     }
 
@@ -58,18 +112,4 @@ public partial class MainWindow : Window
         await Task.Delay(1500);
         label.Text = normal;
     }
-
-    private void DarkenTitleBar()
-    {
-        const int useDarkMode = 20;
-        const int captionColour = 35; // Windows 11; ignored by older versions
-        var handle = new WindowInteropHelper(this).Handle;
-        var on = 1;
-        var colour = 0x0020110B; // 00BBGGRR
-        _ = DwmSetWindowAttribute(handle, useDarkMode, ref on, sizeof(int));
-        _ = DwmSetWindowAttribute(handle, captionColour, ref colour, sizeof(int));
-    }
-
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 }

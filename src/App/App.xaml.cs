@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Windows;
 using DeskFerry.Core.Security;
+using DeskFerry.Windows;
 
 namespace DeskFerry.App;
 
@@ -39,7 +40,8 @@ public partial class App : Application
             return;
         }
 
-        var model = new MainViewModel(key, settings, action => Dispatcher.InvokeAsync(action).Task);
+        var devices = new AppDevices(Environment.MachineName, () => new GdiScreen(), new JpegCodec(), new WindowsInput());
+        var model = new MainViewModel(key, settings, devices, action => Dispatcher.InvokeAsync(action).Task);
         new MainWindow(model).Show();
         await model.StartAsync();
     }

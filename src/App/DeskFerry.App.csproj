@@ -6,8 +6,10 @@
     <AssemblyName>DeskFerry</AssemblyName>
     <RootNamespace>DeskFerry.App</RootNamespace>
     <ApplicationIcon>DeskFerry.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\DeskFerry.Core.csproj" />
+    <ProjectReference Include="..\Windows\DeskFerry.Windows.csproj" />
   </ItemGroup>
 </Project>

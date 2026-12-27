@@ -1,14 +1,17 @@
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.ExceptionServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
+using DeskFerry.Core.Session;
+using DeskFerry.Core.Tests;
 using DeskFerry.Server;
 using DeskFerry.Server.Tests;
+using DeskFerry.Windows;
 using Xunit;
 
 namespace DeskFerry.App.Tests;
@@ -17,13 +20,14 @@ namespace DeskFerry.App.Tests;
 /// Opens the real window, goes through every state against a real server, and saves a picture of
 /// each. CI keeps the pictures, so that people can look at them.
 /// </summary>
+[Collection("Screen")]
 public class ScreenTests
 {
     private static readonly string Pictures =
         Environment.GetEnvironmentVariable("DESKFERRY_PICTURES") ?? Path.Combine(AppContext.BaseDirectory, "pictures");
 
     [Fact]
-    public void Every_state_of_the_window_shows_the_right_things() => OnUiThread(async () =>
+    public void Every_state_of_the_window_shows_the_right_things() => UiThread.Run(async () =>
     {
         var bindingErrors = new StringWriter();
         PresentationTraceSources.Refresh();
@@ -55,7 +59,8 @@ public class ScreenTests
         await mine.Model.ConnectAsync();
         await other.Until(m => m.Stage == Stage.Asked);
         await mine.Expect("3-calling", [$"Waiting for {other.Model.MyId}…  Cancel"], ["Connect"]);
-        await other.Expect("4-asked", [$"{mine.Model.MyId} wants to connect", "Accept", "Decline"], []);
+        await other.Expect("4-asked", ["Connection request", mine.Model.MyId, "TEST-PC", "First time", "Mouse + keyboard", "Chat", "Accept", "Decline"], [],
+            other.Window.Request);
 
         await other.Model.AcceptAsync();
         await mine.Until(m => m.Stage == Stage.Verifying);
@@ -72,30 +77,39 @@ public class ScreenTests
         await mine.Model.EnterPasswordAsync();
         await mine.Until(m => m.Stage == Stage.InSession);
         await other.Until(m => m.Stage == Stage.InSession);
-        mine.Model.Draft = "Hello from my PC";
-        await mine.Model.SendAsync();
+
+        // The controller sees the real screen of this machine.
+        await mine.Until(_ => mine.Window.RemoteScreen.Shown is not null);
+        await mine.Until(m => m.Remote?.CanControl == true);
+        var shown = mine.Window.RemoteScreen.Shown!;
+        using (var screen = new GdiScreen())
+            Assert.Equal((screen.Monitors()[0].Width, screen.Monitors()[0].Height), (shown.PixelWidth, shown.PixelHeight));
+        var pixels = new byte[shown.PixelWidth * shown.PixelHeight * 4];
+        shown.CopyPixels(pixels, shown.PixelWidth * 4, 0);
+        Assert.True(pixels.Distinct().Count() > 20, "the picture is empty");
+        await mine.Expect("7-remote-screen", ["End-to-end encrypted", other.Model.MyId, "Real size", "Auto", "Full screen", "Disconnect"],
+            ["Ready to connect", "This PC", "Copy ID"]);
+
+        // The host sees who is connected, and can chat.
+        await other.Expect("8-host-sign", [$"{mine.Model.MyId} can see and control this PC", "Stop control", "Disconnect"], [], other.Window.Sign);
         other.Model.Draft = "नमस्ते, message mil gaya";
         await other.Model.SendAsync();
-        await mine.Until(m => m.Messages.Count == 2);
-        await mine.Expect("7-session",
-            ["End-to-end encrypted", $"{other.Model.MyId} is connected", "Hello from my PC", "नमस्ते, message mil gaya", "Disconnect", "Send"],
-            ["Connect", "Accept"]);
-
-        // The session uses the whole window, and many messages scroll instead of pushing "Send" out.
         for (var i = 1; i <= 40; i++)
         {
-            mine.Model.Draft = $"Line {i}";
-            await mine.Model.SendAsync();
+            other.Model.Draft = $"Line {i}";
+            await other.Model.SendAsync();
         }
 
-        await mine.Expect("8-many-messages", ["Send", "Line 40"], []);
-        var root = (FrameworkElement)mine.Window.Content;
-        var card = (FrameworkElement)mine.Window.FindName("SessionCard");
+        await mine.Until(m => m.Messages.Count == 41);
+        await other.Expect("9-host-session", [$"{mine.Model.MyId} is connected", "End-to-end encrypted", "Line 40", "Send"], ["This PC"]);
+        var root = (FrameworkElement)other.Window.Content;
+        var card = (FrameworkElement)other.Window.FindName("SessionCard");
         Assert.InRange(card.TranslatePoint(new Point(0, card.ActualHeight), root).Y, root.ActualHeight - 30, root.ActualHeight);
 
         await other.Model.DisconnectAsync();
         await mine.Until(m => m.Stage == Stage.Idle);
-        await mine.Expect("9-ended", ["The session has ended.", "Connect"], ["Disconnect", "End-to-end encrypted"]);
+        await mine.Expect("10-ended", ["The session has ended.", "Connect"], ["Disconnect", "End-to-end encrypted"]);
+        Assert.Null(other.Window.Sign);
 
         Assert.Equal("", bindingErrors.ToString());
     });
@@ -105,10 +119,10 @@ public class ScreenTests
         public Task Until(Func<MainViewModel, bool> condition) =>
             Wait.Until(() => Task.FromResult(condition(Model)), "the next state");
 
-        public async Task Expect(string picture, string[] visible, string[] hidden)
+        public async Task Expect(string picture, string[] visible, string[] hidden, Window? window = null)
         {
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
-            var root = (FrameworkElement)Window.Content;
+            var root = (FrameworkElement)(window ?? Window).Content;
             var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
             bitmap.Render(root);
             var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(bitmap) } };
@@ -133,7 +147,7 @@ public class ScreenTests
     private static OpenApp Open(string folder)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), a => dispatcher.InvokeAsync(a).Task);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", () => new GdiScreen(), new JpegCodec(), new FakeInput()), a => dispatcher.InvokeAsync(a).Task);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,
@@ -149,37 +163,5 @@ public class ScreenTests
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
             foreach (var text in Texts(VisualTreeHelper.GetChild(parent, i)))
                 yield return text;
-    }
-
-    /// <summary>Windows need a thread of their own kind with a message loop.</summary>
-    private static void OnUiThread(Func<Task> test)
-    {
-        Exception? problem = null;
-        var thread = new Thread(() =>
-        {
-            var dispatcher = Dispatcher.CurrentDispatcher;
-            SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
-            dispatcher.InvokeAsync(async () =>
-            {
-                try
-                {
-                    await test();
-                }
-                catch (Exception e)
-                {
-                    problem = e;
-                }
-                finally
-                {
-                    dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
-                }
-            });
-            Dispatcher.Run();
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        thread.Join();
-        if (problem is not null)
-            ExceptionDispatchInfo.Throw(problem);
     }
 }

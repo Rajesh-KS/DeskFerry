@@ -55,6 +55,10 @@ public sealed class RemoteViewModel : Observable
         }
     } = ViewQuality.Auto;
 
+    public bool IsAuto { get => Quality == ViewQuality.Auto; set { if (value) Quality = ViewQuality.Auto; } }
+    public bool IsFast { get => Quality == ViewQuality.Fast; set { if (value) Quality = ViewQuality.Fast; } }
+    public bool IsSharp { get => Quality == ViewQuality.Sharp; set { if (value) Quality = ViewQuality.Sharp; } }
+
     /// <summary>Shown over the picture, or empty.</summary>
     public string Hint => !CanSee ? "The other PC does not share its screen."
         : !_side.IsScreenVisible ? "The other PC is locked or shows a Windows security prompt. DeskFerry cannot show that yet."

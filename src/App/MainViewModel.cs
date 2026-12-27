@@ -196,6 +196,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>On the controller while a session is open.</summary>
     public RemoteViewModel? Remote { get => field; private set => Set(ref field, value); }
 
+    /// <summary>True while the window should show the other PC's screen instead of the usual pages.</summary>
+    public bool IsRemoteScreen => Remote is { Mode: SessionMode.RemoteControl or SessionMode.ViewOnly };
+
     /// <summary>For the sign that the host always sees, for example "123 456 789 can see and control this PC".</summary>
     public string HostText => _host is not { } host ? ""
         : host.Allowed.HasFlag(Permissions.Control) ? $"{PeerId} can see and control this PC"
@@ -378,6 +381,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     private void ShowPermissions()
     {
+        Changed(nameof(IsRemoteScreen));
         Changed(nameof(HostText));
         Changed(nameof(PeerHasControl));
         Changed(nameof(CanGiveControl));

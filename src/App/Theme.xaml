@@ -88,6 +88,10 @@
     <Geometry x:Key="FilesIcon">M7 3h7l5 5v13H7z M14 3v5h5</Geometry>
     <Geometry x:Key="HistoryIcon">M12 4a8 8 0 1 0 0.01 0z M12 8v4l3 2</Geometry>
     <Geometry x:Key="ShieldIcon">M12 3l8 3v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z</Geometry>
+    <Geometry x:Key="MouseIcon">M12 3a5 5 0 0 1 5 5v8a5 5 0 0 1-10 0V8a5 5 0 0 1 5-5z M12 7v4</Geometry>
+    <Geometry x:Key="ChatIcon">M4 5h16v11H9l-5 4z</Geometry>
+    <Geometry x:Key="FitIcon">M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5</Geometry>
+    <Geometry x:Key="FullIcon">M3 5h18v14H3z M8 9H7v2 M16 15h1v-2</Geometry>
     <Geometry x:Key="EyeIcon">M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z M12 9.5a2.5 2.5 0 1 0 0.01 0z</Geometry>
     <Geometry x:Key="RenewIcon">M20 11a8 8 0 1 0-2 5.5 M20 5v6h-6</Geometry>
     <Geometry x:Key="CheckIcon">M5 12.5l4.5 4.5L19 7.5</Geometry>
@@ -147,6 +151,47 @@
         <Setter Property="Padding" Value="0" />
         <Setter Property="Foreground" Value="{StaticResource AccentText}" />
     </Style>
+    <Style x:Key="Tool" TargetType="Button" BasedOn="{StaticResource Secondary}">
+        <Setter Property="Height" Value="36" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="Margin" Value="0,0,8,0" />
+        <Setter Property="FontSize" Value="13" />
+        <Setter Property="Focusable" Value="False" />
+    </Style>
+
+    <!-- A choice that looks like a tile: modes and permissions -->
+    <Style x:Key="TileBase" TargetType="ToggleButton">
+        <Setter Property="Height" Value="56" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{StaticResource Text}" />
+        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ToggleButton">
+                    <Border x:Name="Face" CornerRadius="10" BorderThickness="1" BorderBrush="#2B3B5C" Background="#111B30" Padding="8,0">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="#22D3EE" />
+                            <Setter TargetName="Face" Property="Background" Value="#10263A" />
+                        </Trigger>
+                        <Trigger Property="IsKeyboardFocused" Value="True">
+                            <Setter TargetName="Face" Property="BorderBrush" Value="#A5F3FC" />
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False">
+                            <Setter TargetName="Face" Property="Opacity" Value="0.4" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style x:Key="ModeTile" TargetType="RadioButton" BasedOn="{StaticResource TileBase}" />
+    <Style x:Key="PermissionTile" TargetType="CheckBox" BasedOn="{StaticResource TileBase}" />
+
     <Style x:Key="Danger" TargetType="Button" BasedOn="{StaticResource ButtonBase}">
         <Setter Property="Background" Value="#B91C1C" />
         <Setter Property="BorderBrush" Value="#B91C1C" />
@@ -202,4 +247,19 @@
             </Setter.Value>
         </Setter>
     </Style>
+
+    <!-- One chat message -->
+    <DataTemplate x:Key="ChatBubble">
+        <Border x:Name="Bubble" CornerRadius="12" Padding="13,9" Margin="0,0,60,8"
+                HorizontalAlignment="Left" Background="#16213A">
+            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+        </Border>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding IsMine}" Value="True">
+                <Setter TargetName="Bubble" Property="HorizontalAlignment" Value="Right" />
+                <Setter TargetName="Bubble" Property="Background" Value="#0E4A5C" />
+                <Setter TargetName="Bubble" Property="Margin" Value="60,0,0,8" />
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
 </ResourceDictionary>
