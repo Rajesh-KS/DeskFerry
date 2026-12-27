@@ -26,9 +26,21 @@ public sealed class H264Codec : IVideoCodec
         }
     });
 
-    public IVideoEncoder OpenEncoder(int width, int height, int bitsPerSecond) => new H264Encoder(width, height, bitsPerSecond);
+    public IVideoEncoder OpenEncoder(int width, int height, int bitsPerSecond) => Try(() => new H264Encoder(width, height, bitsPerSecond));
 
-    public IVideoDecoder OpenDecoder(int width, int height) => new H264Decoder(width, height);
+    public IVideoDecoder OpenDecoder(int width, int height) => Try(() => new H264Decoder(width, height));
+
+    private static T Try<T>(Func<T> work)
+    {
+        try
+        {
+            return work();
+        }
+        catch (Exception e) when (e is COMException or InvalidCastException or ArgumentException)
+        {
+            throw new NotSupportedException("Windows cannot do this video.", e);
+        }
+    }
 
     private sealed class H264Encoder : IVideoEncoder
     {
@@ -69,14 +81,14 @@ public sealed class H264Codec : IVideoCodec
             }
         }
 
-        public byte[] Encode(byte[] nv12, TimeSpan time)
+        public byte[] Encode(byte[] nv12, TimeSpan time) => Try(() =>
         {
             Fill(_input, nv12);
             _input.SetSampleTime(time.Ticks);
             _input.SetSampleDuration(TimeSpan.TicksPerSecond / FramesPerSecond);
             Marshal.ThrowExceptionForHR(_codec.ProcessInput(0, _input, 0));
-            return Take(_codec, () => { }) ?? [];
-        }
+            return Take(_codec, () => { }) ?? throw new COMException("The encoder keeps the picture.");
+        });
 
         public void Dispose()
         {
@@ -93,6 +105,7 @@ public sealed class H264Codec : IVideoCodec
         private readonly int _width;
         private readonly int _height;
         private int _stride;
+        private int _columns;
         private int _rows;
 
         public H264Decoder(int width, int height)
@@ -135,7 +148,8 @@ public sealed class H264Codec : IVideoCodec
                     continue;
                 _codec.SetOutputType(0, type, 0);
                 values.GetUINT64(FrameSize, out var size);
-                (_stride, _rows) = ((int)(size >> 32), (int)size);
+                (_columns, _rows) = ((int)(size >> 32), (int)size);
+                _stride = _columns;
                 if (values.GetUINT32(DefaultStride, out var stride) >= 0 && stride > 0)
                     _stride = stride;
                 return;
@@ -147,7 +161,7 @@ public sealed class H264Codec : IVideoCodec
         /// <summary>The codec works with multiples of 16, so there can be a border at the right and at the bottom.</summary>
         private byte[] Cut(byte[] picture)
         {
-            if (_stride < _width || _rows < _height || picture.Length < _stride * _rows * 3 / 2)
+            if (_columns < _width || _columns >= _width + 16 || _rows < _height || _rows >= _height + 16 || picture.Length < _stride * _rows * 3 / 2)
                 throw new ProtocolException("A video picture with the wrong size.");
             if (_stride == _width && _rows == _height)
                 return picture;

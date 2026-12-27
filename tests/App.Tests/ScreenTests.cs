@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using DeskFerry.Core.Protocol;
@@ -82,13 +83,32 @@ public class ScreenTests
         await mine.Until(_ => mine.Window.RemoteScreen.Shown is not null);
         await mine.Until(m => m.Remote?.CanControl == true);
         var shown = mine.Window.RemoteScreen.Shown!;
-        using (var screen = new GdiScreen())
+        using (var screen = new WindowsScreen())
             Assert.Equal((screen.Monitors()[0].Width, screen.Monitors()[0].Height), (shown.PixelWidth, shown.PixelHeight));
         var pixels = new byte[shown.PixelWidth * shown.PixelHeight * 4];
         shown.CopyPixels(pixels, shown.PixelWidth * 4, 0);
         Assert.True(pixels.Distinct().Count() > 20, "the picture is empty");
         await mine.Expect("7-remote-screen", ["End-to-end encrypted", other.Model.MyId, "Real size", "Auto", "Full screen", "Disconnect"],
             ["Ready to connect", "This PC", "Copy ID"]);
+
+        // Something that moves arrives as video, and as a sharp image when it stops.
+        var film = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, Topmost = true, ShowActivated = false, Left = 20, Top = 20, Width = 520, Height = 420 };
+        var colour = new SolidColorBrush(Colors.Red);
+        film.Background = colour;
+        film.Show();
+        colour.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Colors.Red, Colors.Blue, TimeSpan.FromSeconds(1)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+        await mine.Until(m => m.Remote!.Status.Contains("FPS video"));
+        colour.BeginAnimation(SolidColorBrush.ColorProperty, null);
+        colour.Color = Color.FromRgb(30, 200, 60);
+        var inFilm = film.PointToScreen(new Point(250, 200));
+        await mine.Until(m => !m.Remote!.Status.Contains("video"));
+        await mine.Until(_ =>
+        {
+            var pixel = new byte[4];
+            mine.Window.RemoteScreen.Shown!.CopyPixels(new Int32Rect((int)inFilm.X, (int)inFilm.Y, 1, 1), pixel, 4, 0);
+            return Math.Abs(pixel[0] - 60) + Math.Abs(pixel[1] - 200) + Math.Abs(pixel[2] - 30) < 12;
+        });
+        film.Close();
 
         // The host sees who is connected, and can chat.
         await other.Expect("8-host-sign", [$"{mine.Model.MyId} can see and control this PC", "Stop control", "Disconnect"], [], other.Window.Sign);
@@ -196,7 +216,7 @@ public class ScreenTests
     private static OpenApp Open(string folder)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new GdiScreen(), new JpegCodec(), new FakeInput(), new FakeClipboard()), a => dispatcher.InvokeAsync(a).Task);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard()), a => dispatcher.InvokeAsync(a).Task);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,

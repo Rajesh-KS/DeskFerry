@@ -10,10 +10,22 @@ public interface IScreenSource : IDisposable
     /// <summary>The primary monitor comes first.</summary>
     MonitorInfo[] Monitors();
 
-    /// <summary>False if the system does not let us see the screen right now.</summary>
-    bool Capture(MonitorInfo monitor, Picture into, bool drawCursor);
+    /// <param name="always">Also if nothing changed since the last time.</param>
+    CaptureResult Capture(MonitorInfo monitor, Picture into, bool drawCursor, bool always);
 
     CursorShape Cursor();
+}
+
+public enum CaptureResult
+{
+    /// <summary>The system does not let us see the screen right now.</summary>
+    Hidden,
+
+    /// <summary>Nothing changed. The picture was not touched.</summary>
+    Same,
+
+    /// <summary>The picture is new, but can look like the last one.</summary>
+    New,
 }
 
 public interface IPictureCodec
@@ -27,6 +39,7 @@ public interface IPictureCodec
 }
 
 /// <summary>Video for the parts of the screen that move. Sizes are even numbers. Pictures are NV12, see <see cref="Nv12"/>.</summary>
+/// <remarks>Everything can throw <see cref="NotSupportedException"/>. Then the screen is sent as images.</remarks>
 public interface IVideoCodec
 {
     bool IsAvailable { get; }

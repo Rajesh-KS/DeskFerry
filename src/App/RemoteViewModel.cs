@@ -4,16 +4,16 @@ using DeskFerry.Core.Session;
 namespace DeskFerry.App;
 
 /// <summary>What the controller sees of the other PC, and the choices in the toolbar.</summary>
-public sealed class RemoteViewModel : Observable
+public sealed class RemoteViewModel : Observable, IDisposable
 {
     private readonly ControllerSide _side;
     private readonly DateTimeOffset _start = DateTimeOffset.Now;
 
-    public RemoteViewModel(IPictureCodec codec, SessionMode mode, Func<SessionMessage, ValueTask<bool>> send, Func<Action, Task> onUi)
+    public RemoteViewModel(IPictureCodec images, IVideoCodec video, SessionMode mode, Func<SessionMessage, ValueTask<bool>> send, Func<Action, Task> onUi)
     {
         Mode = mode;
         Send = send;
-        _side = new ControllerSide(codec, send) { ShowFrame = frame => onUi(() => FrameArrived?.Invoke(frame)) };
+        _side = new ControllerSide(images, video, send) { ShowFrame = frame => onUi(() => FrameArrived?.Invoke(frame)) };
         _side.Changed += () => _ = onUi(Refresh);
         NextMonitorCommand = new Command(NextMonitorAsync, () => _side.Monitors.Length > 1);
         FitCommand = new Command(() =>
@@ -71,13 +71,15 @@ public sealed class RemoteViewModel : Observable
         {
             var time = DateTimeOffset.Now - _start;
             var ping = _side.Ping is { } p ? $"{p.TotalMilliseconds:0} ms" : "…";
-            return $"Via server   Ping {ping}   {_side.FramesPerSecond:0} FPS   {time:hh\\:mm\\:ss}";
+            return $"Via server   Ping {ping}   {_side.FramesPerSecond:0} FPS{(_side.IsVideo ? " video" : "")}   {time:hh\\:mm\\:ss}";
         }
     }
 
     public Task HandleAsync(SessionMessage message) => HandleAndViewAsync(message);
 
     public Task TickAsync() => _side.TickAsync();
+
+    public void Dispose() => _side.Dispose();
 
     private async Task HandleAndViewAsync(SessionMessage message)
     {

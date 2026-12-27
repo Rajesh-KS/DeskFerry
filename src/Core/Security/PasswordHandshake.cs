@@ -115,7 +115,7 @@ internal sealed class PasswordHandshake(SessionRole role, SessionContext context
         BinaryPrimitives.WriteUInt32BigEndian(ids.AsSpan(8), context.Host.Value);
         ids[12] = (byte)context.Mode;
         var transcript = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        transcript.AppendData("DeskFerry session v3"u8);
+        transcript.AppendData("DeskFerry session v4"u8);
         transcript.AppendData(ids);
         return transcript;
     }

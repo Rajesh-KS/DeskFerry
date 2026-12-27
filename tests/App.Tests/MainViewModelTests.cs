@@ -44,7 +44,7 @@ public class MainViewModelTests : IAsyncLifetime
         public FakeInput Input { get; } = new();
         public FakeClipboard Clipboard { get; } = new();
 
-        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), Input, Clipboard), action =>
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard), action =>
         {
             lock (_ui)
                 action();

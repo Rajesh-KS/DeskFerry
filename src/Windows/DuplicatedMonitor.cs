@@ -5,6 +5,8 @@ using static DeskFerry.Windows.Direct3D;
 
 namespace DeskFerry.Windows;
 
+internal enum CardNews { Nothing, MouseOnly, Picture }
+
 /// <summary>
 /// Gets the picture of one monitor from the graphics card. Windows also tells whether anything
 /// changed, so a still screen costs almost nothing.
@@ -15,7 +17,6 @@ internal sealed class DuplicatedMonitor : IDisposable
     private readonly ID3D11DeviceContext _context;
     private readonly ID3D11Texture2D _copy;
     private readonly IDXGIOutputDuplication _duplication;
-    private bool _hasPicture;
 
     /// <exception cref="COMException">This monitor cannot be copied this way, for example because it is rotated.</exception>
     public DuplicatedMonitor(MonitorInfo monitor)
@@ -47,23 +48,20 @@ internal sealed class DuplicatedMonitor : IDisposable
         }
     }
 
-    /// <summary>False if nothing changed since the last time. Then <paramref name="into"/> is not touched.</summary>
+    /// <summary>Asks what happened since the last call. Fills <paramref name="into"/> only if there is a new picture.</summary>
     /// <exception cref="COMException">Windows took the access away, for example for another resolution. Create a new one.</exception>
-    public bool Capture(Picture into, bool alsoForMouse)
+    public CardNews Look(Picture into)
     {
-        // The very first picture can need a moment.
-        var code = _duplication.AcquireNextFrame(_hasPicture ? 0 : 500, out var info, out var resource);
-        if (code == WaitTimeout && _hasPicture)
-            return false;
+        var code = _duplication.AcquireNextFrame(0, out var info, out var resource);
+        if (code == WaitTimeout)
+            return CardNews.Nothing;
         Marshal.ThrowExceptionForHR(code);
         try
         {
-            var isNew = info.LastPresentTime != 0 || !_hasPicture;
-            if (isNew)
-                _context.CopyResource(_copy, (ID3D11Texture2D)resource!);
-            _hasPicture = true;
-            if (!isNew && !(alsoForMouse && info.LastMouseUpdateTime != 0))
-                return false;
+            // Without a time the picture is empty or old.
+            if (info.LastPresentTime == 0)
+                return info.LastMouseUpdateTime != 0 ? CardNews.MouseOnly : CardNews.Nothing;
+            _context.CopyResource(_copy, (ID3D11Texture2D)resource!);
         }
         finally
         {
@@ -76,7 +74,7 @@ internal sealed class DuplicatedMonitor : IDisposable
         for (var row = 0; row < into.Height; row++)
             Marshal.Copy(mapped.At + (nint)row * mapped.RowPitch, into.Pixels, row * into.Stride, into.Stride);
         _context.Unmap(_copy, 0);
-        return true;
+        return CardNews.Picture;
     }
 
     public void Dispose()

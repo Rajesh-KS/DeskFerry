@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using DeskFerry.Core.Screen;
 using DeskFerry.Core.Session;
@@ -5,9 +6,12 @@ using static DeskFerry.Windows.Native;
 
 namespace DeskFerry.Windows;
 
-/// <summary>Copies the screen with GDI. Works on every PC, also without a graphics card.</summary>
+/// <summary>
+/// Copies the screen. The graphics card tells whether something changed and gives the picture.
+/// Where that does not work, GDI does it, which works on every PC.
+/// </summary>
 /// <remarks>Create and use it on one thread. That thread then sees real pixels on every monitor.</remarks>
-public sealed class GdiScreen : IScreenSource
+public sealed class WindowsScreen : IScreenSource
 {
     // IDC_ numbers of the standard cursors.
     private static readonly (int Name, CursorShape Shape)[] Standard =
@@ -23,9 +27,16 @@ public sealed class GdiScreen : IScreenSource
     private nint _bits;
     private nint _original;
     private (int Width, int Height) _size;
+    private readonly bool _useGraphicsCard;
+    private DuplicatedMonitor? _card;
+    private MonitorInfo? _cardMonitor;
+    private long _cardFailedAt;
+    private int _cardFailures; // in a row
 
-    public GdiScreen()
+    /// <param name="useGraphicsCard">Off only for tests.</param>
+    public WindowsScreen(bool useGraphicsCard = true)
     {
+        _useGraphicsCard = useGraphicsCard;
         SetThreadDpiAwarenessContext(PerMonitorAwareV2);
         _dc = CreateCompatibleDC(0);
         foreach (var (name, shape) in Standard)
@@ -49,14 +60,44 @@ public sealed class GdiScreen : IScreenSource
         return [.. found.OrderByDescending(m => m.IsPrimary).ThenBy(m => m.X).ThenBy(m => m.Y)];
     }
 
-    public bool Capture(MonitorInfo monitor, Picture into, bool drawCursor)
+    /// <summary>True if the last picture came from the graphics card.</summary>
+    internal bool CameFromCard { get; private set; }
+
+    public CaptureResult Capture(MonitorInfo monitor, Picture into, bool drawCursor, bool always)
     {
         // On the lock screen and for security prompts Windows switches to a desktop that we may not open.
         var desktop = OpenInputDesktop(0, false, access: 1);
         if (desktop == 0)
-            return false;
+            return CaptureResult.Hidden;
         CloseDesktop(desktop);
 
+        CameFromCard = false;
+        if (CardFor(monitor) is { } card)
+        {
+            try
+            {
+                var news = card.Look(into);
+                if (news == CardNews.Picture && !drawCursor)
+                {
+                    CameFromCard = true;
+                    return CaptureResult.New;
+                }
+
+                // The card says nothing about what was there before, and it does not draw the cursor. GDI does the rest.
+                if (news == CardNews.Nothing && !always || news == CardNews.MouseOnly && !drawCursor && !always)
+                    return CaptureResult.Same;
+            }
+            catch (Exception e) when (IsCardProblem(e))
+            {
+                CloseCard(); // for example another resolution
+            }
+        }
+
+        return CaptureWithGdi(monitor, into, drawCursor) ? CaptureResult.New : CaptureResult.Hidden;
+    }
+
+    private bool CaptureWithGdi(MonitorInfo monitor, Picture into, bool drawCursor)
+    {
         if (!Prepare(monitor.Width, monitor.Height))
             return false;
         var screen = GetDC(0);
@@ -86,8 +127,38 @@ public sealed class GdiScreen : IScreenSource
 
     public void Dispose()
     {
+        CloseCard();
         FreeBitmap();
         DeleteDC(_dc);
+    }
+
+    private DuplicatedMonitor? CardFor(MonitorInfo monitor)
+    {
+        if (_card is not null && _cardMonitor == monitor)
+            return _card;
+        if (!_useGraphicsCard || _cardFailures >= 5 || _cardFailedAt != 0 && Stopwatch.GetElapsedTime(_cardFailedAt) < TimeSpan.FromSeconds(10))
+            return null;
+        CloseCard();
+        try
+        {
+            (_card, _cardMonitor, _cardFailedAt, _cardFailures) = (new DuplicatedMonitor(monitor), monitor, 0, 0);
+        }
+        catch (Exception e) when (IsCardProblem(e))
+        {
+            _cardFailedAt = Stopwatch.GetTimestamp(); // try again later, GDI does it until then
+            _cardFailures++;
+        }
+
+        return _card;
+    }
+
+    private static bool IsCardProblem(Exception e) =>
+        e is COMException or UnauthorizedAccessException or ArgumentException or InvalidCastException or NotImplementedException;
+
+    private void CloseCard()
+    {
+        _card?.Dispose();
+        _card = null;
     }
 
     private bool Prepare(int width, int height)

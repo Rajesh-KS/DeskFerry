@@ -75,7 +75,7 @@ public abstract record SessionMessage
             Echo.Kind => new Echo(r.U32()),
             EchoReply.Kind => new EchoReply(r.U32()),
             Monitors.Kind => new Monitors(ReadMonitors(ref r)),
-            View.Kind => new View(r.U8(), r.Code<ViewQuality>()),
+            View.Kind => new View(r.U8(), r.Code<ViewQuality>(), r.YesNo()),
             FramePart.Kind => new FramePart(r.U32(), r.YesNo(), r.Rest()),
             FrameShown.Kind => new FrameShown(r.U32()),
             ScreenState.Kind => new ScreenState(r.YesNo()),
@@ -182,10 +182,10 @@ public sealed record CursorChanged(CursorShape Shape) : SessionMessage
 // Controller to host
 
 /// <summary>Starts the picture, or changes the monitor or the quality.</summary>
-public sealed record View(byte Monitor, ViewQuality Quality) : SessionMessage
+public sealed record View(byte Monitor, ViewQuality Quality, bool CanShowVideo) : SessionMessage
 {
     public const byte Kind = 11;
-    public override byte[] Encode() => [Kind, Monitor, (byte)Quality];
+    public override byte[] Encode() => [Kind, Monitor, (byte)Quality, Bit(CanShowVideo)];
 }
 
 /// <summary>The host sends more only when the last frames have been shown.</summary>

@@ -1,4 +1,4 @@
-# DeskFerry protocol, version 3
+# DeskFerry protocol, version 4
 
 Early draft. It can change until the first release.
 
@@ -77,7 +77,7 @@ The password check is J-PAKE (RFC 8236, three passes) as in BouncyCastle, with S
 Keys: HKDF-SHA256 with the J-PAKE key (384 bytes) as input, the info text `DeskFerry session keys`, and
 as salt the SHA-256 of all this in a row:
 
-- the ASCII text `DeskFerry session v3`
+- the ASCII text `DeskFerry session v4`
 - `u32` session, `u32` controller ID, `u32` host ID, `u8` mode
 - message 1, message 2, and message 3 without its tag (all without the first byte)
 
@@ -103,7 +103,7 @@ The first decrypted byte is the kind. Unknown kinds are ignored; a broken messag
 | 3 | Echo | both | `u32` number; the other side answers with kind 4 |
 | 4 | EchoReply | both | `u32` number |
 | 10 | Monitors | host | `u8` count; for each: `i32` x, `i32` y, `u16` width, `u16` height, `u8` primary |
-| 11 | View | controller | `u8` monitor, `u8` quality: 1 auto, 2 fast, 3 sharp |
+| 11 | View | controller | `u8` monitor, `u8` quality: 1 auto, 2 fast, 3 sharp, `u8` can show video |
 | 12 | FramePart | host | `u32` frame, `u8` last part, bytes |
 | 13 | FrameShown | controller | `u32` frame |
 | 14 | ScreenState | host | `u8`: 0 Windows hides the screen, 1 visible |
@@ -130,9 +130,16 @@ Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 sy
 128 browse folders. The host enforces them; what the controller asks for does not matter.
 
 **Screen.** The host sends nothing until `View` arrives. The parts of a frame in a row are: `u8` monitor,
-`u16` width, `u16` height, `u16` count, and for each changed area `u16` x, y, width, height, `u32` length
-and a JPEG image. The host never has more than two frames on the way that were not confirmed with
-`FrameShown`.
+`u16` width, `u16` height, `u16` count, and for each changed area `u8` kind, `u16` x, y, width, height,
+`u32` length and the data. Kinds: 1 a JPEG image, 2 the first picture of a new video, 3 the next picture
+of that video in the same place. The host never has more than two frames on the way that were not confirmed
+with `FrameShown`, or four while a video runs.
+
+**Video.** H.264 with NV12 pictures, BT.709, brightness 16 to 235, at most one area at a time. Its position
+and size are even numbers, from 64 x 64 to 4096 x 2304. Every picture gives one picture back at once. The
+host uses video only if `View` said that the controller can show it, for areas that change a lot. When they
+stop, it sends them again as images. If the controller cannot decode the video, it sends `View` again
+without video.
 
 **Clipboard.** Only text, at most 2 MB, and only what is copied during the session. Text that a password
 manager marks as private is not sent.
@@ -150,7 +157,7 @@ like `C:\Folder` are accepted, never network paths.
 
 | Type | Name | From | Payload |
 | --- | --- | --- | --- |
-| 1 | Hello | app | `u16` version (3), public key |
+| 1 | Hello | app | `u16` version (4), public key |
 | 2 | Challenge | server | 32 bytes |
 | 3 | Proof | app | 64 bytes |
 | 4 | Welcome | server | `u32` ID |

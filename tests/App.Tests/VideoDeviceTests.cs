@@ -63,19 +63,8 @@ public class VideoDeviceTests(ITestOutputHelper output)
         using var decoder = codec.OpenDecoder(640, 360);
         Assert.Throws<ProtocolException>(() => decoder.Decode([]));
         Assert.Throws<ProtocolException>(() => decoder.Decode(new byte[5000]));
-        using var other = codec.OpenDecoder(640, 360);
+        using var other = codec.OpenDecoder(640, 360); // gets a video of another size
         using var encoder = codec.OpenEncoder(1280, 720, 1_000_000);
         Assert.Throws<ProtocolException>(() => other.Decode(encoder.Encode(new byte[Nv12.Size(1280, 720)], TimeSpan.Zero)));
-    }
-
-    [Fact]
-    public void The_graphics_card_gives_the_screen()
-    {
-        using var gdi = new GdiScreen();
-        var monitor = gdi.Monitors()[0];
-        using var duplicated = new DuplicatedMonitor(monitor);
-        var picture = new Picture(monitor.Width, monitor.Height);
-        Assert.True(duplicated.Capture(picture, alsoForMouse: false));
-        output.WriteLine($"{monitor}: {picture.Pixels.Count(b => b != 0)} bytes are not zero");
     }
 }

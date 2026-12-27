@@ -13,6 +13,8 @@ public class SidesTests
     {
         public FakeScreen Screen { get; } = new();
         public FakeCodec Codec { get; } = new();
+        public FakeVideo HostVideo { get; } = new();
+        public FakeVideo ControllerVideo { get; } = new();
         public FakeInput Input { get; } = new();
         public HostSide Host { get; }
         public ControllerSide Controller { get; }
@@ -25,14 +27,14 @@ public class SidesTests
 
         public Pair(SessionMode mode = SessionMode.RemoteControl, Permissions allowed = Permissions.All)
         {
-            Controller = new ControllerSide(new FakeCodec(), async m =>
+            Controller = new ControllerSide(new FakeCodec(), ControllerVideo, async m =>
             {
                 if (m is not FrameShown || Confirms)
                     await Host!.HandleAsync(SessionMessage.Decode(m.Encode())!);
                 return true;
             })
             { ShowFrame = f => { Frames.Enqueue(f); return Task.CompletedTask; } };
-            Host = new HostSide(mode, allowed, () => Screen, Codec, Input, async m =>
+            Host = new HostSide(mode, allowed, () => Screen, Codec, HostVideo, Input, async m =>
             {
                 if (m is FramePart { IsLast: true })
                     Interlocked.Increment(ref _framesSent);
@@ -44,6 +46,7 @@ public class SidesTests
         public async Task<Pair> Start()
         {
             await Host.StartAsync();
+            await Until(() => Controller.Monitors.Length > 0 || !Controller.Allowed.HasFlag(Permissions.Screen));
             return this;
         }
 
@@ -99,10 +102,11 @@ public class SidesTests
         await using var pair = await new Pair().Start();
         await pair.Controller.ViewAsync(0, ViewQuality.Auto);
         await pair.NextFrame();
-        await Task.Delay(400);
-        Assert.Equal(1, pair.FramesSent);
+        await Until(() => pair.FramesSent == 2); // once more, sharper
+        await Task.Delay(600);
+        Assert.Equal(2, pair.FramesSent);
         pair.Screen.Colour = 99;
-        Assert.Equal(99, (await pair.NextFrame()).Parts[0].Pixels[0]);
+        Assert.Equal(99, (await pair.NextFrame(f => f.Parts[0].Pixels[0] != 10)).Parts[0].Pixels[0]);
     }
 
     [Fact]
@@ -130,7 +134,7 @@ public class SidesTests
     {
         await using var pair = await new Pair(mode, allowed).Start();
         Assert.Equal(Permissions.None, pair.Controller.Allowed & Permissions.Screen);
-        await pair.Host.HandleAsync(new View(0, ViewQuality.Auto)); // a changed app could ask anyway
+        await pair.Host.HandleAsync(new View(0, ViewQuality.Auto, true)); // a changed app could ask anyway
         await Task.Delay(300);
         Assert.Equal(0, pair.Screen.Captures);
     }
@@ -252,19 +256,88 @@ public class SidesTests
     [Fact]
     public async Task A_broken_or_endless_frame_ends_the_session()
     {
-        var side = new ControllerSide(new FakeCodec(), _ => ValueTask.FromResult(true));
+        var side = new ControllerSide(new FakeCodec(), new FakeVideo(), _ => ValueTask.FromResult(true));
         await Assert.ThrowsAsync<ProtocolException>(() => side.HandleAsync(new FramePart(1, true, [1, 2, 3])));
 
-        side = new ControllerSide(new FakeCodec(), _ => ValueTask.FromResult(true));
+        side = new ControllerSide(new FakeCodec(), new FakeVideo(), _ => ValueTask.FromResult(true));
         await side.HandleAsync(new FramePart(1, false, [1]));
         await Assert.ThrowsAsync<ProtocolException>(() => side.HandleAsync(new FramePart(2, false, [1])));
 
-        side = new ControllerSide(new FakeCodec(), _ => ValueTask.FromResult(true));
+        side = new ControllerSide(new FakeCodec(), new FakeVideo(), _ => ValueTask.FromResult(true));
         var piece = new byte[FramePart.MaxBytes];
         await Assert.ThrowsAsync<ProtocolException>(async () =>
         {
             for (var i = 0; i < 2000; i++) // 128 MB
                 await side.HandleAsync(new FramePart(1, false, piece));
         });
+    }
+
+    /// <summary>Every capture has another colour, as in a film.</summary>
+    private static async Task<Pair> Film(Action<Pair>? prepare = null)
+    {
+        var pair = new Pair();
+        prepare?.Invoke(pair);
+        pair.Screen.Changes = true;
+        await pair.Start();
+        await pair.Controller.ViewAsync(0, ViewQuality.Auto);
+        return pair;
+    }
+
+    [Fact]
+    public async Task A_film_arrives_as_video()
+    {
+        await using var pair = await Film();
+        await Until(() => pair.Controller.IsVideo);
+        var frames = pair.Frames.Count;
+        await Until(() => pair.Frames.Count > frames + 10); // no picture is lost, or the decoder would complain
+        Assert.Equal((1, 1), (pair.HostVideo.Opened, pair.ControllerVideo.Opened));
+
+        pair.Screen.Changes = false;
+        await Until(() => pair.HostVideo.Closed == 1);
+        await Until(() => pair.Codec.Qualities.Last() == 92);
+    }
+
+    [Fact]
+    public async Task A_controller_without_video_gets_images()
+    {
+        await using var pair = await Film(p => p.ControllerVideo.IsAvailable = false);
+        await Until(() => pair.Frames.Count > 15);
+        Assert.False(pair.Controller.IsVideo);
+        Assert.Equal(0, pair.HostVideo.Opened);
+    }
+
+    [Fact]
+    public async Task If_the_video_cannot_be_opened_images_come()
+    {
+        await using var pair = await Film(p => p.ControllerVideo.IsBroken = true);
+        await Until(() => pair.ControllerVideo.Opened == 1);
+        await Until(() => pair.HostVideo.Closed == 1);
+        var frames = pair.Frames.Count;
+        await Until(() => pair.Frames.Count > frames + 10);
+        Assert.False(pair.Controller.IsVideo);
+        Assert.Equal(1, pair.ControllerVideo.Opened);
+    }
+
+    [Fact]
+    public async Task A_video_without_a_start_ends_the_session()
+    {
+        var side = new ControllerSide(new FakeCodec(), new FakeVideo(), _ => ValueTask.FromResult(true));
+        var frame = new EncodedFrame(0, 200, 100, [new(new ScreenRect(0, 0, 64, 64), PartKind.Video, [0, 5])]);
+        await Assert.ThrowsAsync<ProtocolException>(() => side.HandleAsync(new FramePart(1, true, frame.Write())));
+    }
+
+    [Fact]
+    public async Task On_a_still_screen_it_looks_less_often_until_the_controller_does_something()
+    {
+        await using var pair = await new Pair().Start();
+        await pair.Controller.ViewAsync(0, ViewQuality.Auto);
+        await Task.Delay(3200);
+        var captures = pair.Screen.Captures;
+        await Task.Delay(1000);
+        Assert.InRange(pair.Screen.Captures - captures, 5, 12);
+        captures = pair.Screen.Captures;
+        await pair.Host.HandleAsync(new Key(30, 65, false, true));
+        await Task.Delay(1000);
+        Assert.InRange(pair.Screen.Captures - captures, 13, 25);
     }
 }

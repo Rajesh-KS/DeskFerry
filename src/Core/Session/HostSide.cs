@@ -8,7 +8,7 @@ namespace DeskFerry.Core.Session;
 /// whatever the other side asks for.
 /// </summary>
 public sealed class HostSide(
-    SessionMode mode, Permissions allowed, Func<IScreenSource> openScreen, IPictureCodec codec, IInput input,
+    SessionMode mode, Permissions allowed, Func<IScreenSource> openScreen, IPictureCodec images, IVideoCodec video, IInput input,
     Func<SessionMessage, ValueTask<bool>> send) : IAsyncDisposable
 {
     private volatile ScreenSender? _screen;
@@ -37,7 +37,7 @@ public sealed class HostSide(
         else if (_screen is { } running)
             running.DrawCursor = drawCursor;
         else
-            _screen = new ScreenSender(openScreen, codec, drawCursor, send);
+            _screen = new ScreenSender(openScreen, images, video, drawCursor, send);
     }
 
     /// <summary>Handles everything except chat, which the window shows itself.</summary>
@@ -50,6 +50,9 @@ public sealed class HostSide(
             case Echo echo:
                 await send(new EchoReply(echo.Number));
                 break;
+            case EchoReply reply:
+                _screen?.Answered(reply);
+                break;
             case View view:
                 _screen?.Want(view);
                 break;
@@ -61,6 +64,7 @@ public sealed class HostSide(
                 break;
             case MouseMove or MouseButton or MouseWheel or Key when Allowed.HasFlag(Permissions.Control):
                 input.Do(message, message is MouseMove move ? MonitorOf(move) : null);
+                _screen?.Wake();
                 break;
         }
     }

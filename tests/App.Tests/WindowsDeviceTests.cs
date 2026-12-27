@@ -19,10 +19,10 @@ public class WindowsDeviceTests
 {
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
 
-    private static Picture Take(GdiScreen screen, MonitorInfo monitor)
+    private static Picture Take(WindowsScreen screen, MonitorInfo monitor)
     {
         var picture = new Picture(monitor.Width, monitor.Height);
-        Assert.True(screen.Capture(monitor, picture, drawCursor: false));
+        Assert.Equal(CaptureResult.New, screen.Capture(monitor, picture, drawCursor: false, always: true));
         return picture;
     }
 
@@ -47,7 +47,7 @@ public class WindowsDeviceTests
     [Fact]
     public void The_screen_shows_what_is_on_it() => UiThread.Run(async () =>
     {
-        using var screen = new GdiScreen();
+        using var screen = new WindowsScreen();
         var monitors = screen.Monitors();
         Assert.True(monitors.Length > 0 && monitors[0].IsPrimary);
         Assert.True(monitors[0] is { Width: >= 640, Height: >= 480, X: 0, Y: 0 });
@@ -59,6 +59,38 @@ public class WindowsDeviceTests
         var at = ((int)corner.Y * picture.Width + (int)corner.X) * 4;
         Assert.Equal((90, 160, 20), (picture.Pixels[at], picture.Pixels[at + 1], picture.Pixels[at + 2]));
         window.Close();
+    });
+
+    [Fact]
+    public void The_graphics_card_notices_changes_and_gives_the_same_picture_as_gdi() => UiThread.Run(async () =>
+    {
+        using var screen = new WindowsScreen();
+        var monitor = screen.Monitors()[0];
+        var window = Show(Colors.Gray);
+        await Settle(600);
+        var picture = Take(screen, monitor);
+        var middle = window.PointToScreen(new Point(150, 100));
+        var at = ((int)middle.Y * picture.Width + (int)middle.X) * 4;
+
+        Assert.True(await Sees(CaptureResult.Same), "a still screen looks like it changes all the time");
+        window.Background = new SolidColorBrush(Color.FromRgb(200, 40, 10));
+        await Settle(200);
+        Assert.True(await Sees(CaptureResult.New), "the change was not noticed");
+        Assert.True(screen.CameFromCard, "GDI had to do it");
+        using var gdi = new WindowsScreen(useGraphicsCard: false);
+        var same = Take(gdi, monitor);
+        Assert.False(gdi.CameFromCard);
+        Assert.Equal((10, 40, 200), (same.Pixels[at], same.Pixels[at + 1], same.Pixels[at + 2]));
+        Assert.Equal((10, 40, 200), (picture.Pixels[at], picture.Pixels[at + 1], picture.Pixels[at + 2]));
+        window.Close();
+
+        async Task<bool> Sees(CaptureResult result)
+        {
+            for (var i = 0; i < 100; i++, await Task.Delay(20))
+                if (screen.Capture(monitor, picture, drawCursor: false, always: false) == result)
+                    return true;
+            return false;
+        }
     });
 
     [Fact]
@@ -102,7 +134,7 @@ public class WindowsDeviceTests
     [Fact]
     public void The_mouse_goes_where_it_is_sent()
     {
-        using var screen = new GdiScreen();
+        using var screen = new WindowsScreen();
         var monitor = screen.Monitors()[0];
         var input = new WindowsInput();
         foreach (var (x, y) in new[] { (0, 0), (101, 203), (640, 479), (monitor.Width - 1, monitor.Height - 1) })
@@ -117,7 +149,7 @@ public class WindowsDeviceTests
     [Fact]
     public void Clicks_and_keys_reach_a_window() => UiThread.Run(async () =>
     {
-        using var screen = new GdiScreen();
+        using var screen = new WindowsScreen();
         var monitor = screen.Monitors()[0];
         var input = new WindowsInput(reachesOwnWindows: true);
         var box = new TextBox { FontSize = 30 };
@@ -158,7 +190,7 @@ public class WindowsDeviceTests
     [Fact]
     public void The_controller_cannot_use_the_windows_of_this_program() => UiThread.Run(async () =>
     {
-        using var screen = new GdiScreen();
+        using var screen = new WindowsScreen();
         var monitor = screen.Monitors()[0];
         var input = new WindowsInput();
         var allow = new Button { Content = "Allow" };

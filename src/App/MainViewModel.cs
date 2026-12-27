@@ -456,6 +456,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         _remote = null;
         _files = null;
         _clipboard = null;
+        Remote?.Dispose();
         Remote = null;
         Files = null;
         ShowPermissions();
@@ -589,14 +590,14 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 | (AllowFiles ? Permissions.Files : 0)
                 | (AllowFiles && AllowBrowse ? Permissions.Browse : 0)
                 | (AllowChat ? Permissions.Chat : 0);
-            var host = new HostSide(_sessionMode, allowed, _devices.OpenScreen, _devices.Codec, _devices.Input, SendAsync);
+            var host = new HostSide(_sessionMode, allowed, _devices.OpenScreen, _devices.Images, _devices.Video, _devices.Input, SendAsync);
             _host = host;
             _ = host.StartAsync();
             ShowPermissions();
         }
         else
         {
-            var remote = new RemoteViewModel(_devices.Codec, _sessionMode, SendAsync, _onUi);
+            var remote = new RemoteViewModel(_devices.Images, _devices.Video, _sessionMode, SendAsync, _onUi);
             remote.PropertyChanged += (_, _) => ShowPermissions();
             _remote = remote;
             Remote = remote;

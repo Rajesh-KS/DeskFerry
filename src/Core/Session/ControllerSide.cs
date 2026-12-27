@@ -8,7 +8,7 @@ namespace DeskFerry.Core.Session;
 public sealed record FrameUpdate(byte Monitor, int Width, int Height, IReadOnlyList<(ScreenRect Rect, byte[] Pixels)> Parts);
 
 /// <summary>The PC that connects, after the password was right.</summary>
-public sealed class ControllerSide(IPictureCodec codec, Func<SessionMessage, ValueTask<bool>> send)
+public sealed class ControllerSide(IPictureCodec images, IVideoCodec video, Func<SessionMessage, ValueTask<bool>> send) : IDisposable
 {
     /// <summary>Far more than a real frame needs, even a noisy one in the best quality.</summary>
     private const int MaxFrameBytes = 64 * 1024 * 1024;
@@ -20,6 +20,12 @@ public sealed class ControllerSide(IPictureCodec codec, Func<SessionMessage, Val
     private long _echoAt;
     private int _frames;
     private long _countedAt = Stopwatch.GetTimestamp();
+    private readonly Lock _videoLock = new();
+    private IVideoDecoder? _decoder;
+    private ScreenRect _decoded;
+    private bool _isVideoBroken;
+    private bool _over;
+    private View? _view;
 
     /// <summary>Draws a frame. The next one is requested when the returned task ends.</summary>
     public Func<FrameUpdate, Task> ShowFrame { get; init; } = _ => Task.CompletedTask;
@@ -34,7 +40,20 @@ public sealed class ControllerSide(IPictureCodec codec, Func<SessionMessage, Val
     public TimeSpan? Ping { get; private set; }
     public double FramesPerSecond { get; private set; }
 
-    public ValueTask<bool> ViewAsync(byte monitor, ViewQuality quality) => send(new View(monitor, quality));
+    /// <summary>A part of the screen comes as video at the moment.</summary>
+    public bool IsVideo { get; private set; }
+
+    public ValueTask<bool> ViewAsync(byte monitor, ViewQuality quality) => send(_view = new View(monitor, quality, video.IsAvailable && !_isVideoBroken));
+
+    public void Dispose()
+    {
+        lock (_videoLock)
+        {
+            _over = true;
+            _decoder?.Dispose();
+            _decoder = null;
+        }
+    }
 
     /// <summary>Call this about once a second. Measures the ping and the frame rate.</summary>
     public async Task TickAsync()
@@ -102,9 +121,40 @@ public sealed class ControllerSide(IPictureCodec codec, Func<SessionMessage, Val
         _pieces.Clear();
         _pieceBytes = 0;
         var frame = EncodedFrame.Read(bytes);
-        await ShowFrame(new FrameUpdate(frame.Monitor, frame.Width, frame.Height,
-            [.. frame.Parts.Select(p => (p.Rect, codec.Decode(p.Image, p.Rect.Width, p.Rect.Height)))]));
+        IsVideo = frame.Parts.Any(p => p.Kind != PartKind.Image);
+        try
+        {
+            await ShowFrame(new FrameUpdate(frame.Monitor, frame.Width, frame.Height, [.. frame.Parts.Select(p => (p.Rect, Decode(p)))]));
+        }
+        catch (NotSupportedException) when (_view is not null)
+        {
+            _isVideoBroken = true;
+            await ViewAsync(_view.Monitor, _view.Quality); // the host starts again with images
+        }
+
         Interlocked.Increment(ref _frames);
         await send(new FrameShown(part.Frame));
+    }
+
+    private byte[] Decode(FrameRegion part)
+    {
+        var (rect, kind, data) = part;
+        if (kind == PartKind.Image)
+            return images.Decode(data, rect.Width, rect.Height);
+        lock (_videoLock)
+        {
+            if (_over)
+                return new byte[rect.Pixels * 4];
+            if (kind == PartKind.VideoStart)
+            {
+                _decoder?.Dispose();
+                _decoder = null;
+                (_decoder, _decoded) = (video.OpenDecoder(rect.Width, rect.Height), rect);
+            }
+
+            if (_decoder is null || _decoded != rect)
+                throw _isVideoBroken ? new NotSupportedException() : new ProtocolException("A video without a start.");
+            return Nv12.ToPixels(_decoder.Decode(data), rect.Width, rect.Height);
+        }
     }
 }

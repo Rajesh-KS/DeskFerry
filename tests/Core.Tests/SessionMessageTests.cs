@@ -15,7 +15,7 @@ public class SessionMessageTests
         (new EchoReply(5), "0400000005"),
         (new Monitors([new MonitorInfo(0, 0, 1920, 1080, true), new MonitorInfo(-1280, 40, 1280, 720, false)]),
             "0A02" + "0000000000000000" + "07800438" + "01" + "FFFFFB0000000028" + "050002D0" + "00"),
-        (new View(1, ViewQuality.Sharp), "0B0103"),
+        (new View(1, ViewQuality.Sharp, true), "0B010301"),
         (new FramePart(9, true, [0xAA]), "0C0000000901AA"),
         (new FrameShown(9), "0D00000009"),
         (new ScreenState(false), "0E00"),
