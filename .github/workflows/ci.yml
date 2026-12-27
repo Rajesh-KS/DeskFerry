@@ -37,6 +37,25 @@ jobs:
           path: publish/DeskFerry.exe
           if-no-files-found: error
           retention-days: 7
+      - name: The published program is a server for itself and others
+        shell: pwsh
+        run: |
+          $folder = "$env:LOCALAPPDATA\DeskFerry"
+          New-Item -ItemType Directory $folder | Out-Null
+          Set-Content "$folder\settings.json" '{"RunsServer":true}'
+          $app = Start-Process publish\DeskFerry.exe -ArgumentList --background -PassThru
+          $isOpen = $false
+          foreach ($second in 1..60) {
+            Start-Sleep 1
+            try { [Net.Sockets.TcpClient]::new('127.0.0.1', 7443).Dispose(); $isOpen = $true; break } catch { }
+          }
+          Start-Sleep 5
+          Stop-Process $app -Force
+          $app.WaitForExit()
+          $ids = @(Get-Content "$folder\server\devices.txt" -ErrorAction SilentlyContinue)
+          Remove-Item -Recurse $folder
+          "port open: $isOpen, IDs given out: $($ids.Count)"
+          if (-not $isOpen -or $ids.Count -ne 1) { exit 1 }
       # Last, because it installs a service and locks the machine. The program was uploaded before.
       - run: dotnet test tests/App.Tests/DeskFerry.App.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~ServiceTests" --logger "console;verbosity=detailed"
         env:
