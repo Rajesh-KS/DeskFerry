@@ -68,9 +68,21 @@ public class ScreenTests
             [$"{other.Model.MyId} is connected", "Hello from my PC", "नमस्ते, message mil gaya", "Disconnect", "Send"],
             ["Connect", "Accept"]);
 
+        // The session uses the whole window, and many messages scroll instead of pushing "Send" out.
+        for (var i = 1; i <= 40; i++)
+        {
+            mine.Model.Draft = $"Line {i}";
+            await mine.Model.SendAsync();
+        }
+
+        await mine.Expect("6-many-messages", ["Send", "Line 40"], []);
+        var root = (FrameworkElement)mine.Window.Content;
+        var card = (FrameworkElement)mine.Window.FindName("SessionCard");
+        Assert.InRange(card.TranslatePoint(new Point(0, card.ActualHeight), root).Y, root.ActualHeight - 30, root.ActualHeight);
+
         await other.Model.DisconnectAsync();
         await mine.Until(m => m.Stage == Stage.Idle);
-        await mine.Expect("6-ended", ["The session has ended.", "Connect"], ["Disconnect"]);
+        await mine.Expect("7-ended", ["The session has ended.", "Connect"], ["Disconnect"]);
 
         Assert.Equal("", bindingErrors.ToString());
     });

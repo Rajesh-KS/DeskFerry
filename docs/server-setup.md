@@ -27,7 +27,9 @@ You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRE
 1. In the control panel of the cloud company, allow incoming **TCP port 7443**.
 2. Unzip the Linux artifact and copy the program to the VM:
 
-       scp DeskFerry.Server ubuntu@VM-ADDRESS:
+       scp -i KEY-FILE DeskFerry.Server ubuntu@VM-ADDRESS:
+
+   `KEY-FILE` is the private SSH key that you got when you made the VM.
 
 3. On the VM:
 
@@ -61,7 +63,10 @@ You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRE
 
 6. Replace `PUBLIC-ADDRESS` in that line with the address of the VM. That is the server code for the app.
 
-If the app cannot reach the server, the VM may have its own firewall that also needs port 7443 open.
+The Ubuntu images of Oracle Cloud have a second firewall inside the VM. Open the port there too:
+
+    sudo iptables -I INPUT -p tcp --dport 7443 -j ACCEPT
+    sudo netfilter-persistent save
 
 ## Good to know
 
