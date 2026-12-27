@@ -1,4 +1,4 @@
-# DeskFerry protocol, version 2
+# DeskFerry protocol, version 3
 
 Early draft. It can change until the first release.
 
@@ -77,8 +77,8 @@ The password check is J-PAKE (RFC 8236, three passes) as in BouncyCastle, with S
 Keys: HKDF-SHA256 with the J-PAKE key (384 bytes) as input, the info text `DeskFerry session keys`, and
 as salt the SHA-256 of all this in a row:
 
-- the ASCII text `DeskFerry session v2`
-- `u32` session, `u32` controller ID, `u32` host ID
+- the ASCII text `DeskFerry session v3`
+- `u32` session, `u32` controller ID, `u32` host ID, `u8` mode
 - message 1, message 2, and message 3 without its tag (all without the first byte)
 
 The 128 bytes of output are: controller tag, host tag, key for data from the controller, key for data
@@ -92,13 +92,41 @@ Encrypted data is AES-256-GCM: ciphertext, then a 16-byte tag. The nonce is 12 b
 and a `u64` that counts the messages in this direction from 0. It is not sent. A message that does not
 decrypt ends the session.
 
-The first decrypted byte says what the data is. For now there is only 1: a chat text in UTF-8.
+## Inside the encrypted session
+
+The first decrypted byte is the kind. Unknown kinds are ignored; a broken message ends the session.
+
+| Kind | Name | From | Content |
+| --- | --- | --- | --- |
+| 1 | Chat | both | UTF-8 text |
+| 2 | Allowed | host | `u16` permissions |
+| 3 | Echo | both | `u32` number; the other side answers with kind 4 |
+| 4 | EchoReply | both | `u32` number |
+| 10 | Monitors | host | `u8` count; for each: `i32` x, `i32` y, `u16` width, `u16` height, `u8` primary |
+| 11 | View | controller | `u8` monitor, `u8` quality: 1 auto, 2 fast, 3 sharp |
+| 12 | FramePart | host | `u32` frame, `u8` last part, bytes |
+| 13 | FrameShown | controller | `u32` frame |
+| 14 | ScreenState | host | `u8`: 0 Windows hides the screen, 1 visible |
+| 15 | Cursor | host | `u8` shape |
+| 20 | MouseMove | controller | `u8` monitor, `u16` x, `u16` y in real pixels |
+| 21 | MouseButton | controller | `u8`: 1 left, 2 right, 3 middle, 4 back, 5 forward; `u8` down |
+| 22 | MouseWheel | controller | `i16` delta (120 is one step), `u8` sideways |
+| 23 | Key | controller | `u16` scan code, `u16` Windows key code, `u8` extended, `u8` down |
+| 24 | ReleaseAll | controller | empty: let go of all keys and buttons |
+
+Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 system sound,
+128 browse folders. The host enforces them; what the controller asks for does not matter.
+
+**Screen.** The host sends nothing until `View` arrives. The parts of a frame in a row are: `u8` monitor,
+`u16` width, `u16` height, `u16` count, and for each changed area `u16` x, y, width, height, `u32` length
+and a JPEG image. The host never has more than two frames on the way that were not confirmed with
+`FrameShown`.
 
 ## Messages
 
 | Type | Name | From | Payload |
 | --- | --- | --- | --- |
-| 1 | Hello | app | `u16` version (2), public key |
+| 1 | Hello | app | `u16` version (3), public key |
 | 2 | Challenge | server | 32 bytes |
 | 3 | Proof | app | 64 bytes |
 | 4 | Welcome | server | `u32` ID |
@@ -107,10 +135,10 @@ The first decrypted byte says what the data is. For now there is only 1: a chat 
 | 7 | Error | server | `u8` code; then the server closes |
 | 16 | StatusQuery | app | `u32` ID |
 | 17 | StatusReply | server | `u32` ID, `u8`: 0 offline, 1 online, 2 try later |
-| 32 | Connect | controller | `u32` ID of the host |
+| 32 | Connect | controller | `u32` ID of the host, `u8` mode, name of the PC (UTF-8, up to 64 bytes) |
 | 33 | ConnectPending | server | `u32` session, `u32` ID of the host |
 | 34 | ConnectFailed | server | `u32` ID of the host, `u8` reason |
-| 35 | Incoming | server | `u32` session, `u32` ID of the controller |
+| 35 | Incoming | server | `u32` session, `u32` ID of the controller, `u8` mode, name |
 | 36 | Answer | host | `u32` session, `u8`: 0 no, 1 yes |
 | 37 | SessionStarted | server | `u32` session, `u32` ID of the other PC, `u8` your role: 1 controller, 2 host |
 | 38 | EndSession | both | `u32` session |
@@ -120,5 +148,7 @@ The first decrypted byte says what the data is. For now there is only 1: a chat 
 Error codes: 1 malformed, 2 wrong version, 3 login failed, 4 too many, 5 replaced, 6 server problem.
 
 ConnectFailed reasons: 1 offline or unknown ID, 2 busy, 3 declined, 4 timed out, 5 too many, 6 own ID.
+
+Modes: 1 remote control, 2 view only, 3 files only, 4 chat only. Nobody checks the name.
 
 IDs are from 100000000 to 999999999.
