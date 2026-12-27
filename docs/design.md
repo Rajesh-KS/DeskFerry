@@ -21,7 +21,7 @@ There will never be a hidden mode. When someone is connected, the host always se
 
 ## Security rules
 
-- TLS between app and server, and separate end-to-end encryption between the two PCs (phase 2).
+- TLS between app and server, and separate end-to-end encryption between the two PCs.
 - The server stores only IDs and public keys. It must not be able to read screens, files or passwords.
 - Nothing is sent before the host agrees and the keys are checked.
 - The host enforces every permission itself. Hiding a button on the other side is not enough.
@@ -34,7 +34,7 @@ The protocol has not been audited by an expert. See [SECURITY.md](../SECURITY.md
 
 ## Phases
 
-Current phase: 1.
+Current phase: 2.
 
 | Phase | What |
 | --- | --- |

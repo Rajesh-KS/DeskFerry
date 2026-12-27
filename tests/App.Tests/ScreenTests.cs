@@ -48,8 +48,9 @@ public class ScreenTests
 
         mine.Model.PartnerId = other.Model.MyId;
         await mine.Until(m => m.PartnerStatus == "Online");
-        await mine.Expect("2-ready", ["Ready to connect", mine.Model.MyId, "Online", "Connect", "Server online"],
-            ["Which server should this PC use?", "Accept", "Disconnect", "Cancel"]);
+        await mine.Expect("2-ready",
+            ["Ready to connect", mine.Model.MyId, mine.Model.Password, "Online", "Connect", "Server online", "Copy ID + password"],
+            ["Which server should this PC use?", "Accept", "Disconnect", "Cancel", "Enter password", "End-to-end encrypted"]);
 
         await mine.Model.ConnectAsync();
         await other.Until(m => m.Stage == Stage.Asked);
@@ -57,6 +58,18 @@ public class ScreenTests
         await other.Expect("4-asked", [$"{mine.Model.MyId} wants to connect", "Accept", "Decline"], []);
 
         await other.Model.AcceptAsync();
+        await mine.Until(m => m.Stage == Stage.Verifying);
+        await other.Until(m => m.Stage == Stage.Verifying);
+        await other.Expect("5-tell-password", ["Tell them this password", other.Model.Password, "Cancel"],
+            ["Enter password", "Disconnect", "Send", "End-to-end encrypted"]);
+        mine.Model.PasswordInput = "WRXN GPWD";
+        await mine.Model.EnterPasswordAsync();
+        await mine.Until(m => m.PasswordError != "");
+        await mine.Expect("6-enter-password", ["Enter password", "Password", "Wrong password. 4 tries left.", "Cancel"],
+            ["Tell them this password", "Disconnect", "Send", "End-to-end encrypted"]);
+
+        mine.Model.PasswordInput = other.Model.Password;
+        await mine.Model.EnterPasswordAsync();
         await mine.Until(m => m.Stage == Stage.InSession);
         await other.Until(m => m.Stage == Stage.InSession);
         mine.Model.Draft = "Hello from my PC";
@@ -64,8 +77,8 @@ public class ScreenTests
         other.Model.Draft = "नमस्ते, message mil gaya";
         await other.Model.SendAsync();
         await mine.Until(m => m.Messages.Count == 2);
-        await mine.Expect("5-session",
-            [$"{other.Model.MyId} is connected", "Hello from my PC", "नमस्ते, message mil gaya", "Disconnect", "Send"],
+        await mine.Expect("7-session",
+            ["End-to-end encrypted", $"{other.Model.MyId} is connected", "Hello from my PC", "नमस्ते, message mil gaya", "Disconnect", "Send"],
             ["Connect", "Accept"]);
 
         // The session uses the whole window, and many messages scroll instead of pushing "Send" out.
@@ -75,14 +88,14 @@ public class ScreenTests
             await mine.Model.SendAsync();
         }
 
-        await mine.Expect("6-many-messages", ["Send", "Line 40"], []);
+        await mine.Expect("8-many-messages", ["Send", "Line 40"], []);
         var root = (FrameworkElement)mine.Window.Content;
         var card = (FrameworkElement)mine.Window.FindName("SessionCard");
         Assert.InRange(card.TranslatePoint(new Point(0, card.ActualHeight), root).Y, root.ActualHeight - 30, root.ActualHeight);
 
         await other.Model.DisconnectAsync();
         await mine.Until(m => m.Stage == Stage.Idle);
-        await mine.Expect("7-ended", ["The session has ended.", "Connect"], ["Disconnect"]);
+        await mine.Expect("9-ended", ["The session has ended.", "Connect"], ["Disconnect", "End-to-end encrypted"]);
 
         Assert.Equal("", bindingErrors.ToString());
     });

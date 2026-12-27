@@ -47,6 +47,20 @@
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 
+    <!-- One step in the row "PC found, Accepted, Password, Secure link" -->
+    <Style x:Key="Step" TargetType="Border">
+        <Setter Property="CornerRadius" Value="13" />
+        <Setter Property="Width" Value="26" />
+        <Setter Property="Height" Value="26" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="#2B3B5C" />
+        <Setter Property="Background" Value="#111B30" />
+    </Style>
+    <Style x:Key="StepText" TargetType="TextBlock" BasedOn="{StaticResource Small}">
+        <Setter Property="HorizontalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
+
     <!-- Cards -->
     <Style x:Key="Card" TargetType="Border">
         <Setter Property="Background" Value="{StaticResource Panel}" />
@@ -74,6 +88,9 @@
     <Geometry x:Key="FilesIcon">M7 3h7l5 5v13H7z M14 3v5h5</Geometry>
     <Geometry x:Key="HistoryIcon">M12 4a8 8 0 1 0 0.01 0z M12 8v4l3 2</Geometry>
     <Geometry x:Key="ShieldIcon">M12 3l8 3v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z</Geometry>
+    <Geometry x:Key="EyeIcon">M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6z M12 9.5a2.5 2.5 0 1 0 0.01 0z</Geometry>
+    <Geometry x:Key="RenewIcon">M20 11a8 8 0 1 0-2 5.5 M20 5v6h-6</Geometry>
+    <Geometry x:Key="CheckIcon">M5 12.5l4.5 4.5L19 7.5</Geometry>
     <Geometry x:Key="CopyIcon">M9 9h11v11H9z M15 5H4v11</Geometry>
     <Geometry x:Key="ArrowIcon">M5 12h14 M13 6l6 6-6 6</Geometry>
 
@@ -124,6 +141,11 @@
         <Setter Property="Background" Value="#111B30" />
         <Setter Property="BorderBrush" Value="#2B3B5C" />
         <Setter Property="Foreground" Value="{StaticResource Text}" />
+    </Style>
+    <Style x:Key="Square" TargetType="Button" BasedOn="{StaticResource Secondary}">
+        <Setter Property="Width" Value="44" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Foreground" Value="{StaticResource AccentText}" />
     </Style>
     <Style x:Key="Danger" TargetType="Button" BasedOn="{StaticResource ButtonBase}">
         <Setter Property="Background" Value="#B91C1C" />

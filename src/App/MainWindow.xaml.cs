@@ -1,7 +1,9 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace DeskFerry.App;
 
@@ -14,35 +16,47 @@ public partial class MainWindow : Window
         _model = model;
         DataContext = model;
         InitializeComponent();
-        model.PropertyChanged += ShowRequest;
+        model.PropertyChanged += FollowStage;
         model.Messages.CollectionChanged += (_, _) => MessageScroll.ScrollToEnd();
         SourceInitialized += (_, _) => DarkenTitleBar();
     }
 
-    /// <summary>Someone wants to connect: bring the window up so that the request is not missed.</summary>
-    private void ShowRequest(object? sender, PropertyChangedEventArgs e)
+    private void FollowStage(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName != nameof(MainViewModel.Stage) || _model.Stage != Stage.Asked)
+        if (e.PropertyName != nameof(MainViewModel.Stage))
             return;
-        if (WindowState == WindowState.Minimized)
-            WindowState = WindowState.Normal;
-        Activate();
+        if (_model.Stage == Stage.Asked)
+        {
+            // Someone wants to connect: bring the window up so that the request is not missed.
+            if (WindowState == WindowState.Minimized)
+                WindowState = WindowState.Normal;
+            Activate();
+        }
+        else if (_model.Stage == Stage.Verifying && !_model.IsHost)
+        {
+            // Wait until the box is visible.
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () => PasswordBox.Focus());
+        }
     }
 
-    private async void CopyId(object sender, RoutedEventArgs e)
+    private void CopyId(object sender, RoutedEventArgs e) => Copy(_model.MyId, CopyIdText, "Copy ID");
+
+    private void CopyIdAndPassword(object sender, RoutedEventArgs e) => Copy(_model.IdAndPassword, CopyBothText, "Copy ID + password");
+
+    private static async void Copy(string text, TextBlock label, string normal)
     {
         try
         {
-            Clipboard.SetDataObject(_model.MyId, copy: true);
-            CopyText.Text = "Copied";
+            Clipboard.SetDataObject(text, copy: true);
+            label.Text = "Copied";
         }
         catch (COMException)
         {
-            CopyText.Text = "Clipboard is busy";
+            label.Text = "Clipboard is busy";
         }
 
         await Task.Delay(1500);
-        CopyText.Text = "Copy ID";
+        label.Text = normal;
     }
 
     private void DarkenTitleBar()
