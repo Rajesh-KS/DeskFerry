@@ -158,6 +158,15 @@ public class ServiceTests(ITestOutputHelper output)
         await remote.Send(new Key(0x39, 0x20, false, false));
         var reacts = await Happens(() => frames > count && !picture.AsSpan().SequenceEqual(before));
         output.WriteLine($"After a key: changed {reacts}, {Describe(picture)}");
+        if (!reacts)
+        {
+            // Servers want Ctrl+Alt+Del before they show the field.
+            remote.CtrlAltDelCommand.Execute(null);
+            reacts = await Happens(() => frames > count && !picture.AsSpan().SequenceEqual(before));
+            output.WriteLine($"After Ctrl+Alt+Del: changed {reacts}, {Describe(picture)}");
+        }
+
+        Assert.True(reacts, "the lock screen does not react");
         window.Close();
         await model.DisconnectAsync();
         await model.DisposeAsync();

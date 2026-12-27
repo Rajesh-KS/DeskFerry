@@ -18,6 +18,10 @@ been checked by an expert, so do not rely on it for sensitive data.
 To reach your own PC while nobody is there, turn on "Unattended access" in its settings and choose an access
 password. It works while you are signed in to Windows on that PC.
 
+For the lock screen, signing in and administrator prompts, choose "Access while this PC is locked" in the settings.
+It installs a Windows service with an ID and a password of its own. The same window removes it completely.
+If you change the server or update DeskFerry, open that window and save it again.
+
 ## Build
 
 Needs Windows 11 and the .NET 10 SDK.
@@ -33,7 +37,7 @@ The server and its tests also build on Linux.
 
     src/Core     protocol, login, password check and encryption
     src/App      Windows app (WPF)
-    src/Windows  screen, mouse, keyboard, clipboard and sound of Windows
+    src/Windows  screen, mouse, keyboard, clipboard, sound and service of Windows
     src/Server   IDs, connection setup and relay server
     tests/       tests
     docs/        design, protocol and server setup

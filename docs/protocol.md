@@ -119,6 +119,7 @@ The first decrypted byte is the kind. Unknown kinds are ignored; a broken messag
 | 22 | MouseWheel | controller | `i16` delta (120 is one step), `u8` sideways |
 | 23 | Key | controller | `u16` scan code, `u16` Windows key code, `u8` extended, `u8` down |
 | 24 | ReleaseAll | controller | empty: let go of all keys and buttons |
+| 25 | CtrlAltDel | controller | empty |
 | 30 | ClipboardPart | both | `u8` last part, part of the UTF-8 text |
 | 40 | FileOffer | both | `u32` file, `i64` size, `u32` request or 0, name (`u16` length, UTF-8), folder or empty |
 | 41 | FileAnswer | receiver | `u32` file, `u8`: 0 no, 1 yes |
@@ -139,7 +140,7 @@ The first decrypted byte is the kind. Unknown kinds are ignored; a broken messag
 | 71 | DirectSwitch | both | empty: my next messages come directly |
 
 Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 system sound,
-128 browse folders. The host enforces them; what the controller asks for does not matter.
+128 browse folders, 256 Ctrl+Alt+Del. The host enforces them; what the controller asks for does not matter.
 
 **Screen.** The host sends nothing until `View` arrives. The parts of a frame in a row are: `u8` monitor,
 `u16` width, `u16` height, `u16` count, and for each changed area `u8` kind, `u16` x, y, width, height,

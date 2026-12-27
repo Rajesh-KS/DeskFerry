@@ -28,6 +28,10 @@ There will never be a hidden mode. When someone is connected, the host always se
 - The host enforces every permission itself. Hiding a button on the other side is not enough.
 - Five wrong passwords block further tries. The host counts them, not the server.
 - The access password is off by default and saved only in a form that Windows encrypts for its user.
+- Access to a locked PC needs a Windows service, which the owner installs in a window that asks for an
+  administrator. The service is a second host with its own ID and password. It has no channel to the app of
+  the user, because every program of that user could use it to press "Yes" in an administrator prompt.
+- The service gives only screen, mouse and keyboard. Files would go around the sign-in of Windows.
 - Changed, repeated or oversized messages end the connection.
 - File names are checked, files stay inside the chosen folder, and no file is opened by itself.
 - The controller cannot click or type in DeskFerry's own windows on the host, so it cannot answer for the
@@ -38,7 +42,7 @@ The protocol has not been audited by an expert. See [SECURITY.md](../SECURITY.md
 
 ## Phases
 
-Current phase: 9.
+All phases are built. Nobody has tested them on many PCs yet.
 
 | Phase | What |
 | --- | --- |
@@ -54,4 +58,4 @@ Current phase: 9.
 | 9 | Access to your own PC, settings, device list |
 | 10 | Windows service: lock screen, UAC, Ctrl+Alt+Del |
 
-Android comes after phase 10.
+Android comes next.
