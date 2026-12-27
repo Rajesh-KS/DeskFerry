@@ -11,6 +11,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\DeskFerry.Core.csproj" />
+    <ProjectReference Include="..\Server\DeskFerry.Server.csproj" />
     <ProjectReference Include="..\Windows\DeskFerry.Windows.csproj" />
     <EmbeddedResource Include="..\..\THIRD-PARTY-NOTICES.txt" LogicalName="THIRD-PARTY-NOTICES.txt" />
   </ItemGroup>
