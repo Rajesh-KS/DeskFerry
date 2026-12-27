@@ -10,6 +10,7 @@ public partial class HostSign : Window
     {
         DataContext = model;
         InitializeComponent();
+        NeverInFront.Make(this);
         Loaded += (_, _) =>
         {
             Left = SystemParameters.WorkArea.Left + (SystemParameters.WorkArea.Width - ActualWidth) / 2;

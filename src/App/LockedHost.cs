@@ -122,6 +122,7 @@ internal sealed class LockScreenSign
             BorderBrush = new SolidColorBrush(Color.FromRgb(0x22, 0xD3, 0xEE)), BorderThickness = new Thickness(2), Top = 12,
             Content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(14, 8, 8, 8), Children = { _text, button } },
         };
+        NeverInFront.Make(_window);
         _window.SizeChanged += (_, _) => _window.Left = (SystemParameters.PrimaryScreenWidth - _window.ActualWidth) / 2;
         _dispatcher = Dispatcher.CurrentDispatcher;
         Dispatcher.Run();

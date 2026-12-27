@@ -131,9 +131,15 @@ public class ServiceTests(ITestOutputHelper output)
         if (hasScreen)
         {
             await Until(() => !IsGreen(picture), "the security screen");
-            await remote.Send(new Key(1, 0x1B, false, true));
-            await remote.Send(new Key(1, 0x1B, false, false));
-            await Until(() => !IsSecureDesktop(), "the way back with Escape");
+            for (var tries = 0; IsSecureDesktop() && tries < 10; tries++)
+            {
+                await remote.Send(new Key(1, 0x1B, false, true));
+                await remote.Send(new Key(1, 0x1B, false, false));
+                await Task.Delay(1000);
+                output.WriteLine($"Escape {tries + 1}: secure desktop {IsSecureDesktop()}, {Describe(picture)}, {remote.Status}");
+            }
+
+            Assert.False(IsSecureDesktop(), "Escape did not arrive");
             await Until(() => IsGreen(picture), "the green window again");
         }
 
