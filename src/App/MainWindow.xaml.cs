@@ -31,6 +31,27 @@ public partial class MainWindow : Window
     internal Window? Sign => _sign;
     internal Window? FileQuestion => _fileQuestion;
 
+    /// <summary>Set before the program really ends. Otherwise closing can mean: go on next to the clock.</summary>
+    internal bool IsQuitting { get; set; }
+
+    /// <summary>In front of the other windows, also from next to the clock.</summary>
+    public void ShowAgain()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+        Activate();
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        base.OnClosing(e);
+        if (IsQuitting || !_model.Settings.KeepsRunning)
+            return;
+        e.Cancel = true;
+        Hide();
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         base.OnClosed(e);
@@ -64,6 +85,8 @@ public partial class MainWindow : Window
 
     private void FollowStage(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(MainViewModel.PasswordInput) && _model.PasswordInput.Length == 0)
+            AccessBox.Clear();
         if (e.PropertyName == nameof(MainViewModel.Files))
             FollowFiles();
         if (e.PropertyName != nameof(MainViewModel.Stage))
@@ -96,12 +119,9 @@ public partial class MainWindow : Window
 
         if (_model.Stage == Stage.Verifying)
         {
-            // The password is needed now, on both PCs.
-            if (WindowState == WindowState.Minimized)
-                WindowState = WindowState.Normal;
-            Activate();
+            ShowAgain(); // the password is needed now, on both PCs
             if (!_model.IsHost)
-                Dispatcher.BeginInvoke(DispatcherPriority.Input, () => PasswordBox.Focus());
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () => (_model.NeedsAccessPassword ? (UIElement)AccessBox : PasswordBox).Focus());
         }
     }
 
@@ -120,6 +140,8 @@ public partial class MainWindow : Window
             WindowState = _before;
         }
     }
+
+    private void TypedAccess(object sender, RoutedEventArgs e) => _model.PasswordInput = AccessBox.Password;
 
     private void CopyId(object sender, RoutedEventArgs e) => Copy(_model.MyId, CopyIdText, "Copy ID");
 

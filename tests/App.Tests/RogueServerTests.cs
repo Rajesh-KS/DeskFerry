@@ -27,7 +27,7 @@ public class RogueServerTests : IDisposable
         using var certificate = ServerCertificate.LoadOrCreate(_folder.File("rogue.pfx"));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
-        var app = new MainViewModel(DeviceKey.Create(), new AppSettings(_folder.File("app")), new AppDevices("PC", _folder.File("received"), () => new FakeScreen(), new FakeCodec(), new FakeVideo(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server)), a =>
+        var app = new MainViewModel(DeviceKey.Create(), new AppSettings(_folder.File("app")), new AppDevices("PC", _folder.File("received"), () => new FakeScreen(), new FakeCodec(), new FakeVideo(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup()), a =>
         {
             a();
             return Task.CompletedTask;

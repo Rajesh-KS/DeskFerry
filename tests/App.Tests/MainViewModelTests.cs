@@ -45,8 +45,9 @@ public class MainViewModelTests : IAsyncLifetime
         public FakeInput Input { get; } = new();
         public FakeClipboard Clipboard { get; } = new();
         public FakeSound Sound { get; } = new();
+        public string Folder => folder;
 
-        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound, server => new UdpNetwork(server)), action =>
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound, server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup()), action =>
         {
             lock (_ui)
                 action();
@@ -57,16 +58,16 @@ public class MainViewModelTests : IAsyncLifetime
             Wait.Until(() => Task.FromResult(condition(App)), what);
     }
 
-    private Pc NewPc(TimeSpan? passwordTime = null)
+    private Pc NewPc(TimeSpan? passwordTime = null, string? folder = null)
     {
-        var pc = new Pc(_folder.File($"pc{_pcs.Count}"), passwordTime);
+        var pc = new Pc(folder ?? _folder.File($"pc{_pcs.Count}"), passwordTime);
         _pcs.Add(pc);
         return pc;
     }
 
-    private async Task<Pc> OnlinePc(TimeSpan? passwordTime = null)
+    private async Task<Pc> OnlinePc(TimeSpan? passwordTime = null, string? folder = null)
     {
-        var pc = NewPc(passwordTime);
+        var pc = NewPc(passwordTime, folder);
         await pc.App.StartAsync();
         pc.App.ServerCode = ServerCode;
         await pc.App.SaveServerAsync();
@@ -148,7 +149,7 @@ public class MainViewModelTests : IAsyncLifetime
         await pc.Until(a => a.IsOnline, "online");
         Assert.Matches(@"^\d{3} \d{3} \d{3}$", pc.App.MyId);
 
-        Assert.Equal(ServerCode, new AppSettings(_folder.File("pc0")).ServerCode);
+        Assert.Equal(ServerCode, new AppSettings(_folder.File("pc0")).Now.ServerCode);
         var again = new Pc(_folder.File("pc0"));
         _pcs.Add(again);
         await again.App.StartAsync();
@@ -477,6 +478,184 @@ public class MainViewModelTests : IAsyncLifetime
         await controller.Until(a => a.Stage == Stage.Idle, "the end");
     }
 
+    private const string GoodPassword = "blue house 47 river";
+
+    /// <summary>A PC whose owner turned on unattended access, and another one of his.</summary>
+    private async Task<(Pc Mine, Pc Home)> OwnPcs()
+    {
+        var (mine, home) = (await OnlinePc(), await OnlinePc());
+        (home.App.Settings.NewPassword, home.App.Settings.Repeated) = (GoodPassword, GoodPassword);
+        await home.App.Settings.TurnOnAsync();
+        Assert.True(home.App.Settings.IsAccessOn, home.App.Settings.AccessError);
+        return (mine, home);
+    }
+
+    private static async Task CallOwn(Pc mine, Pc home)
+    {
+        mine.App.PartnerId = home.App.MyId;
+        mine.App.UsesAccessPassword = true;
+        await mine.App.ConnectAsync();
+        await mine.Until(a => a.Stage != Stage.Calling, "the answer");
+    }
+
+    [Fact]
+    public async Task The_own_pc_opens_with_its_access_password_and_nobody_there()
+    {
+        var (mine, home) = await OwnPcs();
+        await CallOwn(mine, home);
+        Assert.Equal(Stage.Verifying, mine.App.Stage);
+        Assert.Equal(Stage.Unattended, home.App.Stage); // no window that asks
+        await Enter(mine, GoodPassword);
+        await mine.Until(a => a.Stage == Stage.InSession && a.CanBrowse, "the session with all permissions");
+        await home.Until(a => a.Stage == Stage.InSession, "the session on the host");
+        Assert.Contains("can see and control this PC", home.App.HostText); // but it is always shown
+
+        // A file is saved without a question.
+        var path = _folder.File("report.pdf");
+        await File.WriteAllBytesAsync(path, new byte[100_000]);
+        mine.App.Files!.Send([path]);
+        await mine.Until(a => a.Files!.Transfers[0].StatusText == "Sent", "the file");
+        await mine.App.DisconnectAsync();
+        await home.Until(a => a.Stage == Stage.Idle, "the end");
+        Assert.Contains("with the access password", home.App.History[0].What);
+    }
+
+    [Fact]
+    public async Task Without_turning_it_on_nobody_gets_in_with_a_password()
+    {
+        var (mine, home) = (await OnlinePc(), await OnlinePc());
+        await CallOwn(mine, home);
+        Assert.Equal(Stage.Idle, mine.App.Stage);
+        Assert.Contains("declined", mine.App.Notice);
+        Assert.Equal(Stage.Idle, home.App.Stage);
+    }
+
+    [Fact]
+    public async Task A_one_time_password_does_not_open_unattended_access()
+    {
+        var (mine, home) = await OwnPcs();
+        await CallOwn(mine, home);
+        await Enter(mine, home.App.Password + home.App.Password);
+        Assert.Contains("4 tries left", mine.App.PasswordError);
+        Assert.Equal(Stage.Unattended, home.App.Stage);
+        var wrong = Assert.Single(home.App.WrongTries);
+        Assert.Equal((mine.App.MyId, true), (wrong.PeerId, wrong.WasAccessPassword));
+    }
+
+    [Fact]
+    public async Task Wrong_access_passwords_block_only_the_access_password()
+    {
+        var (mine, home) = await OwnPcs();
+        await CallOwn(mine, home);
+        for (var i = 0; i < 5; i++)
+            await Enter(mine, "wrong password 1");
+        await mine.Until(a => a.Stage == Stage.Idle, "the end");
+        await home.Until(a => a.Stage == Stage.Idle, "the end on the host");
+        Assert.Equal(5, home.App.WrongTries.Count);
+        await CallOwn(mine, home);
+        Assert.Equal(Stage.Idle, mine.App.Stage); // blocked
+
+        mine.App.UsesAccessPassword = false; // asking still works
+        await mine.App.ConnectAsync();
+        await home.Until(a => a.Stage == Stage.Asked, "the question");
+    }
+
+    [Fact]
+    public async Task A_remembered_password_is_used_until_it_is_changed()
+    {
+        var (mine, home) = await OwnPcs();
+        await CallOwn(mine, home);
+        mine.App.RemembersPassword = true;
+        await Enter(mine, GoodPassword);
+        await mine.Until(a => a.Stage == Stage.InSession, "the session");
+        await mine.App.DisconnectAsync();
+        await home.Until(a => a.Stage == Stage.Idle, "the end");
+
+        var device = Assert.Single(mine.App.Devices.Items);
+        Assert.True(device.HasSavedPassword);
+        Assert.DoesNotContain(GoodPassword, await File.ReadAllTextAsync(Path.Combine(mine.Folder, "settings.json")));
+        Assert.DoesNotContain(GoodPassword, await File.ReadAllTextAsync(Path.Combine(home.Folder, "settings.json")));
+        device.ConnectCommand.Execute(null);
+        await mine.Until(a => a.Stage == Stage.InSession, "the session without typing");
+        await mine.App.DisconnectAsync();
+        await home.Until(a => a.Stage == Stage.Idle, "the end");
+
+        (home.App.Settings.NewPassword, home.App.Settings.Repeated) = (GoodPassword + "!", GoodPassword + "!");
+        await home.App.Settings.TurnOnAsync();
+        mine.App.Devices.Items[0].ConnectCommand.Execute(null);
+        await mine.Until(a => a.PasswordError.Contains("Wrong password"), "the question for the new password");
+        Assert.False(mine.App.Devices.Items[0].HasSavedPassword);
+    }
+
+    [Fact]
+    public async Task The_access_password_must_be_good_and_typed_twice()
+    {
+        var pc = await OnlinePc();
+        var settings = pc.App.Settings;
+        (settings.NewPassword, settings.Repeated) = ("short", "short");
+        await settings.TurnOnAsync();
+        Assert.Contains("at least 12", settings.AccessError);
+        (settings.NewPassword, settings.Repeated) = (GoodPassword, GoodPassword + "x");
+        await settings.TurnOnAsync();
+        Assert.Contains("not the same", settings.AccessError);
+        Assert.False(settings.IsAccessOn);
+        settings.SuggestCommand.Execute(null);
+        await settings.TurnOnAsync();
+        Assert.True(settings.IsAccessOn && settings.KeepsRunning);
+        Assert.Equal("", settings.NewPassword + settings.Repeated + settings.Suggested);
+        settings.TurnOffCommand.Execute(null);
+        Assert.False(settings.IsAccessOn);
+    }
+
+    [Fact]
+    public async Task With_a_new_id_the_access_password_is_turned_off()
+    {
+        var folder = _folder.File("moved");
+        new AppSettings(folder).Change(s => s with { Access = new SavedAccess("999 999 999", "protected:x") });
+        var pc = await OnlinePc(folder: folder);
+        Assert.False(pc.App.Settings.IsAccessOn);
+        Assert.Contains("new ID", pc.App.Notice);
+    }
+
+    [Fact]
+    public async Task Devices_are_added_checked_and_removed()
+    {
+        var (mine, other) = (await OnlinePc(), await OnlinePc());
+        var devices = mine.App.Devices;
+        devices.NewId = "12 34";
+        devices.AddCommand.Execute(null);
+        Assert.Contains("nine digits", devices.Error);
+        (devices.NewId, devices.NewName) = (other.App.MyId, "Office");
+        devices.AddCommand.Execute(null);
+        await mine.Until(a => a.Devices.Items is [{ Name: "Office", Status: "Online" }], "the status");
+        Assert.Equal("Office", Assert.Single(new AppSettings(mine.Folder).Now.Devices).Name);
+        devices.Items[0].RemoveCommand.Execute(null);
+        Assert.True(devices.IsEmpty);
+
+        mine.App.PartnerId = other.App.MyId;
+        Assert.True(mine.App.CanSaveDevice);
+        mine.App.SaveDeviceCommand.Execute(null);
+        Assert.Single(devices.Items);
+        Assert.False(mine.App.CanSaveDevice);
+    }
+
+    [Fact]
+    public async Task Settings_are_used_and_kept()
+    {
+        var (mine, other) = (await OnlinePc(), await OnlinePc());
+        mine.App.Settings.PcName = "Kitchen PC";
+        mine.App.Settings.SaveNameCommand.Execute(null);
+        mine.App.Settings.ConnectsDirectly = false;
+        mine.App.Settings.StartsWithWindows = true;
+        mine.App.PartnerId = other.App.MyId;
+        await mine.App.ConnectAsync();
+        await other.Until(a => a.Stage == Stage.Asked, "the question");
+        Assert.Equal("Kitchen PC", other.App.AskedName);
+        var kept = new AppSettings(mine.Folder).Now;
+        Assert.Equal(("Kitchen PC", true), (kept.PcName, kept.AlwaysUsesServer));
+        Assert.True(mine.App.Settings.StartsWithWindows);
+    }
+
     [Fact]
     public async Task Each_user_turns_on_only_his_own_microphone()
     {
@@ -649,6 +828,6 @@ public class MainViewModelTests : IAsyncLifetime
     {
         Directory.CreateDirectory(_folder.File("pc9"));
         File.WriteAllText(_folder.File("pc9/settings.json"), "{ broken");
-        Assert.Null(new AppSettings(_folder.File("pc9")).ServerCode);
+        Assert.Null(new AppSettings(_folder.File("pc9")).Now.ServerCode);
     }
 }

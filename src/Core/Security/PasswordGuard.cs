@@ -4,13 +4,19 @@ namespace DeskFerry.Core.Security;
 /// Belongs to the host. Holds the current one-time password and counts wrong tries, also across
 /// sessions, because the server or the other PC could not be trusted to count.
 /// </summary>
-public sealed class PasswordGuard(TimeProvider time)
+/// <param name="access">
+/// The stretched access password, see <see cref="AccessPassword"/>. It stays the same, so after each
+/// block the next one is longer.
+/// </param>
+public sealed class PasswordGuard(TimeProvider time, string? access = null)
 {
     public const int MaxTries = 5;
     public static readonly TimeSpan BlockTime = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan LongestBlock = TimeSpan.FromHours(4);
 
     private readonly Lock _lock = new();
-    private string _password = OneTimePassword.Create();
+    private string _password = access ?? OneTimePassword.Create();
+    private TimeSpan _blockTime = BlockTime;
     private int _wrong;
     private long _blockedAt;
 
@@ -42,13 +48,14 @@ public sealed class PasswordGuard(TimeProvider time)
             if (_wrong == MaxTries || ++_wrong < MaxTries)
                 return;
             _blockedAt = time.GetTimestamp();
-            _password = OneTimePassword.Create();
+            if (access is null)
+                _password = OneTimePassword.Create();
         }
 
         Changed?.Invoke();
     }
 
-    /// <summary>The password was used. It will not work again.</summary>
+    /// <summary>The password was used. A one-time password will not work again.</summary>
     public void Right() => Renew();
 
     /// <summary>New password, all tries back, no block. Also for the "new password" button.</summary>
@@ -57,7 +64,9 @@ public sealed class PasswordGuard(TimeProvider time)
         lock (_lock)
         {
             _wrong = 0;
-            _password = OneTimePassword.Create();
+            _blockTime = BlockTime;
+            if (access is null)
+                _password = OneTimePassword.Create();
         }
 
         Changed?.Invoke();
@@ -65,7 +74,10 @@ public sealed class PasswordGuard(TimeProvider time)
 
     private void EndBlockIfOver()
     {
-        if (_wrong == MaxTries && time.GetElapsedTime(_blockedAt) >= BlockTime)
-            _wrong = 0;
+        if (_wrong != MaxTries || time.GetElapsedTime(_blockedAt) < _blockTime)
+            return;
+        _wrong = 0;
+        if (access is not null)
+            _blockTime = _blockTime * 3 < LongestBlock ? _blockTime * 3 : LongestBlock;
     }
 }

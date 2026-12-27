@@ -3,11 +3,30 @@ using System.Text.Json;
 
 namespace DeskFerry.App;
 
+/// <summary>A PC on the page "My devices".</summary>
+/// <param name="IsMine">It is opened with its access password instead of asking.</param>
+/// <param name="Secret">The saved access password, encrypted by <see cref="ISecretStore"/>, or null.</param>
+public sealed record SavedDevice(string Id, string Name, bool IsMine, string? Secret);
+
+/// <summary>The access password of this PC.</summary>
+/// <param name="Id">The ID that it was made for. With another ID it does not work.</param>
+/// <param name="Secret">Encrypted by <see cref="ISecretStore"/>.</param>
+public sealed record SavedAccess(string Id, string Secret);
+
+public sealed record SettingsContent
+{
+    public string? ServerCode { get; init; }
+    public string? PcName { get; init; }
+    public string? ReceiveFolder { get; init; }
+    public bool AlwaysUsesServer { get; init; }
+    public bool KeepsRunning { get; init; }
+    public SavedAccess? Access { get; init; }
+    public SavedDevice[] Devices { get; init; } = [];
+}
+
 /// <summary>Settings of this Windows user, kept as JSON in the app's folder.</summary>
 public sealed class AppSettings
 {
-    private sealed record Content(string? ServerCode);
-
     private readonly string _file;
 
     public AppSettings(string folder)
@@ -18,20 +37,29 @@ public sealed class AppSettings
         try
         {
             if (File.Exists(_file))
-                ServerCode = JsonSerializer.Deserialize<Content>(File.ReadAllText(_file))?.ServerCode;
+                Now = JsonSerializer.Deserialize<SettingsContent>(File.ReadAllText(_file)) ?? new SettingsContent();
         }
         catch (JsonException)
         {
-            // Damaged: the app asks for the server code again.
+            // Damaged: the app asks for the server code again. The damaged file is kept.
+            File.Copy(_file, _file + ".damaged", overwrite: true);
         }
+
+        if (Now.Devices is null)
+            Now = Now with { Devices = [] };
     }
 
     public string Folder { get; }
-    public string? ServerCode { get; private set; }
+    public SettingsContent Now { get; private set; } = new();
 
-    public void SaveServerCode(string code)
+    /// <exception cref="IOException">Could not be saved. Then nothing changed.</exception>
+    /// <exception cref="UnauthorizedAccessException">The same.</exception>
+    public void Change(Func<SettingsContent, SettingsContent> change)
     {
-        File.WriteAllText(_file, JsonSerializer.Serialize(new Content(code)));
-        ServerCode = code;
+        var changed = change(Now);
+        var temporary = _file + ".new"; // a crash while writing must not cost the old settings
+        File.WriteAllText(temporary, JsonSerializer.Serialize(changed));
+        File.Move(temporary, _file, overwrite: true);
+        Now = changed;
     }
 }

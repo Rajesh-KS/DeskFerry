@@ -78,7 +78,7 @@
                             <TextBlock Text="Home" Margin="12,0,0,0" />
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton Style="{StaticResource Nav}" IsEnabled="False" ToolTip="Comes in a later version">
+                    <RadioButton Style="{StaticResource Nav}" IsChecked="{Binding IsDevices}">
                         <StackPanel Orientation="Horizontal">
                             <Path Style="{StaticResource Icon}" Data="{StaticResource DevicesIcon}" />
                             <TextBlock Text="My devices" Margin="12,0,0,0" />
@@ -90,10 +90,16 @@
                             <TextBlock Text="Session history" Margin="12,0,0,0" />
                         </StackPanel>
                     </RadioButton>
-                    <RadioButton Style="{StaticResource Nav}" IsEnabled="False" ToolTip="Comes in a later version">
+                    <RadioButton Style="{StaticResource Nav}" IsChecked="{Binding IsSecurity}">
                         <StackPanel Orientation="Horizontal">
                             <Path Style="{StaticResource Icon}" Data="{StaticResource ShieldIcon}" />
                             <TextBlock Text="Security" Margin="12,0,0,0" />
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton Style="{StaticResource Nav}" IsChecked="{Binding IsSettings}">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Icon}" Data="{StaticResource SettingsIcon}" />
+                            <TextBlock Text="Settings" Margin="12,0,0,0" />
                         </StackPanel>
                     </RadioButton>
                 </StackPanel>
@@ -295,6 +301,11 @@
                                             <KeyBinding Key="Return" Command="{Binding ConnectCommand}" />
                                         </TextBox.InputBindings>
                                     </TextBox>
+                                    <DockPanel Margin="0,12,0,0">
+                                        <Button DockPanel.Dock="Right" Content="Save to My devices" Command="{Binding SaveDeviceCommand}" Style="{StaticResource Tool}" Height="30" Margin="8,0,0,0"
+                                                Visibility="{Binding CanSaveDevice, Converter={StaticResource ShowIf}}" />
+                                        <CheckBox IsChecked="{Binding UsesAccessPassword}" Style="{StaticResource Check}" VerticalAlignment="Center" Content="My own PC, with its access password" />
+                                    </DockPanel>
                                     <UniformGrid Rows="1" Margin="-4,12,-4,0">
                                         <RadioButton Style="{StaticResource ModeTile}" Margin="4,0" IsChecked="{Binding IsControlMode}">
                                             <StackPanel>
@@ -357,6 +368,10 @@
                             </Border>
                         </Grid>
                     </ScrollViewer>
+
+                    <app:DevicesPage Visibility="{Binding ShowsDevices, Converter={StaticResource ShowIf}}" />
+                    <app:SecurityPage Visibility="{Binding ShowsSecurity, Converter={StaticResource ShowIf}}" />
+                    <app:SettingsPage x:Name="SettingsView" Visibility="{Binding ShowsSettings, Converter={StaticResource ShowIf}}" />
 
                     <!-- Past sessions -->
                     <Border Style="{StaticResource Card}" Visibility="{Binding ShowsHistory, Converter={StaticResource ShowIf}}">
@@ -434,7 +449,7 @@
                                     </StackPanel.Style>
                                     <TextBlock Style="{StaticResource Heading}" FontSize="21" Text="Enter password" />
                                     <TextBlock Style="{StaticResource Small}" Margin="0,4,0,18"
-                                               Text="{Binding PeerId, StringFormat='{}{0} accepted your request.'}" />
+                                               Text="{Binding PeerId, StringFormat='{}{0} is ready.'}" />
                                     <UniformGrid Rows="1" Margin="0,0,0,20">
                                         <StackPanel>
                                             <Border Style="{StaticResource Step}" Background="#0B1F1A" BorderBrush="#1F6B52">
@@ -450,7 +465,7 @@
                                                     <Path Style="{StaticResource Icon}" Data="{StaticResource CheckIcon}" Width="12" Height="12" />
                                                 </ContentControl>
                                             </Border>
-                                            <TextBlock Style="{StaticResource StepText}" Text="Accepted" />
+                                            <TextBlock Style="{StaticResource StepText}" Text="Ready" />
                                         </StackPanel>
                                         <StackPanel>
                                             <Border Style="{StaticResource Step}" Background="{StaticResource Accent}" BorderBrush="{StaticResource Accent}">
@@ -465,13 +480,30 @@
                                             <TextBlock Style="{StaticResource StepText}" Text="Secure link" />
                                         </StackPanel>
                                     </UniformGrid>
-                                    <TextBox x:Name="PasswordBox" Text="{Binding PasswordInput, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource Input}"
+                                    <TextBox x:Name="PasswordBox" Text="{Binding PasswordInput, UpdateSourceTrigger=PropertyChanged}" 
                                              Height="58" FontFamily="Consolas" FontSize="28" MaxLength="20" CharacterCasing="Upper"
                                              Tag="XXXX XXXX" AutomationProperties.Name="Password">
+                                        <TextBox.Style>
+                                            <Style TargetType="TextBox" BasedOn="{StaticResource Input}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding NeedsAccessPassword}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBox.Style>
                                         <TextBox.InputBindings>
                                             <KeyBinding Key="Return" Command="{Binding EnterPasswordCommand}" />
                                         </TextBox.InputBindings>
                                     </TextBox>
+                                    <StackPanel Visibility="{Binding NeedsAccessPassword, Converter={StaticResource ShowIf}}">
+                                        <PasswordBox x:Name="AccessBox" Style="{StaticResource Secret}" Height="54" FontSize="22" MaxLength="100" PasswordChanged="TypedAccess" AutomationProperties.Name="Access password">
+                                            <PasswordBox.InputBindings>
+                                                <KeyBinding Key="Return" Command="{Binding EnterPasswordCommand}" />
+                                            </PasswordBox.InputBindings>
+                                        </PasswordBox>
+                                        <CheckBox IsChecked="{Binding RemembersPassword}" Style="{StaticResource Check}" Margin="0,12,0,0" Content="Remember it on this PC" />
+                                    </StackPanel>
                                     <TextBlock Text="{Binding PasswordError}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Assertive">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
@@ -485,8 +517,18 @@
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                    <TextBlock Style="{StaticResource Small}" Margin="0,10,0,0"
-                                               Text="Ask them for the one-time password on their screen. The password itself is never sent, and five wrong tries block the connection." />
+                                    <TextBlock Margin="0,10,0,0">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Small}">
+                                                <Setter Property="Text" Value="Ask them for the one-time password on their screen. The password itself is never sent, and five wrong tries block the connection." />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding NeedsAccessPassword}" Value="True">
+                                                        <Setter Property="Text" Value="The access password that you chose in the settings of that PC. The password itself is never sent, and five wrong tries block it for a while." />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
                                     <DockPanel Margin="0,20,0,0" LastChildFill="False">
                                         <Button Content="Cancel" Command="{Binding DisconnectCommand}" Style="{StaticResource Secondary}" Width="130" />
                                         <Button DockPanel.Dock="Right" Command="{Binding EnterPasswordCommand}" Width="170">

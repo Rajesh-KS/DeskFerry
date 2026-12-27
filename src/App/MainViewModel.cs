@@ -24,11 +24,14 @@ public enum Stage
     /// <summary>The host said yes. Nothing is sent or shown until the password is right.</summary>
     Verifying,
 
+    /// <summary>On the host: someone types the access password. Nobody here has to do anything.</summary>
+    Unattended,
+
     /// <summary>The password was right. Data is encrypted from PC to PC.</summary>
     InSession,
 }
 
-public enum Page { Home, History }
+public enum Page { Home, Devices, History, Security, Settings }
 
 public sealed record ChatLine(string Text, bool IsMine);
 
@@ -40,6 +43,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 {
     public const int MaxMessage = 2000;
     private const int MaxLines = 500;
+
+    /// <summary>For the access password. Nobody else can connect meanwhile, so it is short.</summary>
+    private static readonly TimeSpan UnattendedTime = TimeSpan.FromMinutes(1);
 
     private readonly DeviceKey _key;
     private readonly AppSettings _settings;
@@ -69,6 +75,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private DeviceId _me;
     private DeviceId _peer;
     private bool _accepted;
+    private Access _access = Access.Ask;
+    private string? _savedSecret; // the stretched access password of the PC that we connect to
+    private readonly OwnAccess _ownAccess;
 
     public MainViewModel(DeviceKey key, AppSettings settings, AppDevices devices, Func<Action, Task> onUi, TimeSpan? passwordTime = null)
     {
@@ -78,10 +87,14 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         _devices = devices;
         _history = new SessionHistory(settings.Folder);
         _onUi = onUi;
+        _ownAccess = new OwnAccess(settings, devices.Secrets);
+        Settings = new SettingsViewModel(settings, devices, _ownAccess, () => IsOnline ? _me : null);
+        Devices = new DevicesViewModel(settings, CheckAsync, ConnectAsync);
         _commands =
         [
             SaveServerCommand = new Command(SaveServerAsync),
             EditServerCommand = new Command(EditServer),
+            SaveDeviceCommand = new Command(SaveDevice, () => CanSaveDevice),
             RetryCommand = new Command(RestartAsync, () => _link.State == LinkState.Stopped),
             CheckCommand = new Command(CheckPartnerAsync, () => IsOnline && DeviceId.TryParse(PartnerId, out _)),
             ConnectCommand = new Command(ConnectAsync, () => CanConnect && DeviceId.TryParse(PartnerId, out _)),
@@ -90,7 +103,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             NewPasswordCommand = new Command(NewPassword),
             HidePasswordCommand = new Command(HidePassword),
             EnterPasswordCommand = new Command(EnterPasswordAsync, () => CanEnterPassword && !string.IsNullOrWhiteSpace(PasswordInput)),
-            DisconnectCommand = new Command(DisconnectAsync, () => Stage is Stage.Calling or Stage.Verifying or Stage.InSession),
+            DisconnectCommand = new Command(DisconnectAsync, () => Stage is Stage.Calling or Stage.Verifying or Stage.Unattended or Stage.InSession),
             ToggleControlCommand = new Command(ToggleControlAsync, () => CanGiveControl),
             SendCommand = new Command(SendAsync, () => Stage == Stage.InSession && CanChat && Draft.Trim().Length is > 0 and <= MaxMessage),
         ];
@@ -101,6 +114,10 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         });
     }
 
+    public SettingsViewModel Settings { get; }
+    public DevicesViewModel Devices { get; }
+
+    public Command SaveDeviceCommand { get; }
     public Command SaveServerCommand { get; }
     public Command EditServerCommand { get; }
     public Command RetryCommand { get; }
@@ -119,17 +136,23 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     public Page Page { get => field; set => Set(ref field, value); } = Page.Home;
     public bool IsHome { get => Page == Page.Home; set { if (value) Page = Page.Home; } }
+    public bool IsDevices { get => Page == Page.Devices; set { if (value) Page = Page.Devices; } }
     public bool IsHistory { get => Page == Page.History; set { if (value) Page = Page.History; } }
+    public bool IsSecurity { get => Page == Page.Security; set { if (value) Page = Page.Security; } }
+    public bool IsSettings { get => Page == Page.Settings; set { if (value) Page = Page.Settings; } }
     private bool ShowsPages => Stage is not (Stage.Verifying or Stage.InSession);
     public bool ShowsHome => ShowsPages && IsHome;
+    public bool ShowsDevices => ShowsPages && IsDevices;
     public bool ShowsHistory => ShowsPages && IsHistory;
+    public bool ShowsSecurity => ShowsPages && IsSecurity;
+    public bool ShowsSettings => ShowsPages && IsSettings;
 
     // Server
 
     public string ServerCode { get => field; set => Set(ref field, value); } = "";
     public string? ServerCodeError { get => field; private set => Set(ref field, value); }
     public bool IsEditingServer { get => field; private set => Set(ref field, value); }
-    public bool CanCancelEditing => _settings.ServerCode is not null;
+    public bool CanCancelEditing => _settings.Now.ServerCode is not null;
 
     private LinkChanged _link = new(LinkState.Connecting);
     public bool IsOnline => _link.State == LinkState.Online;
@@ -268,6 +291,10 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public IReadOnlyList<HistoryItem> History => [.. _history.All.Select(HistoryItem.From)];
     public bool IsHistoryEmpty => _history.All.Count == 0;
 
+    /// <summary>Wrong passwords that others typed for this PC, the newest first.</summary>
+    public IReadOnlyList<WrongTry> WrongTries => _history.Wrong;
+    public bool HasNoWrongTries => _history.Wrong.Count == 0;
+
     private bool Has(Permissions permission) => (_host?.Allowed ?? _remote?.Allowed ?? Permissions.None).HasFlag(permission);
 
     /// <summary>True if the other PC connects to this one.</summary>
@@ -286,8 +313,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     public async Task StartAsync()
     {
-        ServerCode = _settings.ServerCode ?? "";
-        IsEditingServer = _settings.ServerCode is null;
+        ServerCode = _settings.Now.ServerCode ?? "";
+        IsEditingServer = _settings.Now.ServerCode is null;
         await RestartAsync();
     }
 
@@ -301,7 +328,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
         try
         {
-            _settings.SaveServerCode(address.ToString());
+            _settings.Change(s => s with { ServerCode = address.ToString() });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -319,7 +346,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     {
         if (IsEditingServer && !CanCancelEditing)
             return Task.CompletedTask;
-        ServerCode = _settings.ServerCode ?? "";
+        ServerCode = _settings.Now.ServerCode ?? "";
         ServerCodeError = null;
         IsEditingServer = !IsEditingServer;
         return Task.CompletedTask;
@@ -347,10 +374,53 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     private bool CanConnect => IsOnline && Stage == Stage.Idle && !Cancelled;
 
+    /// <summary>For a PC of one's own: nobody has to accept, but it needs the access password of that PC.</summary>
+    public bool UsesAccessPassword { get => field; set => Set(ref field, value); }
+
+    /// <summary>While the password is asked: it is an access password and not a one-time password.</summary>
+    public bool NeedsAccessPassword { get => field; private set => Set(ref field, value); }
+
+    /// <summary>Save the access password for the next time, encrypted for this Windows user.</summary>
+    public bool RemembersPassword { get => field; set => Set(ref field, value); }
+
+    public bool CanSaveDevice => DeviceId.TryParse(PartnerId, out var id) && id != _me && Devices.Find(id.ToString()) is null;
+
+    private Task SaveDevice()
+    {
+        if (DeviceId.TryParse(PartnerId, out var id) && CanSaveDevice && Devices.Save(new SavedDevice(id.ToString(), "PC", UsesAccessPassword, null)))
+            Notice = $"{id} is now on the page My devices.";
+        Changed(nameof(CanSaveDevice));
+        return Task.CompletedTask;
+    }
+
+    private async Task<string> CheckAsync(DeviceId id)
+    {
+        if (_client is not { } client || !IsOnline)
+            return "";
+        return await client.CheckAsync(id) switch
+        {
+            Availability.Online => "Online",
+            Availability.Offline => "Offline",
+            _ => "Try again later",
+        };
+    }
+
+    private Task ConnectAsync(SavedDevice device)
+    {
+        Page = Page.Home;
+        PartnerId = device.Id;
+        UsesAccessPassword = device.IsMine;
+        return ConnectAsync();
+    }
+
     public async Task ConnectAsync()
     {
         if (_client is null || !CanConnect || !DeviceId.TryParse(PartnerId, out var id))
             return;
+        _access = UsesAccessPassword ? Access.Password : Access.Ask;
+        NeedsAccessPassword = UsesAccessPassword;
+        RemembersPassword = false;
+        _savedSecret = UsesAccessPassword && Devices.Find(id.ToString())?.Secret is { } secret ? _devices.Secrets.Unprotect(secret) : null;
         _session = 0;
         Notice = "";
         _peer = id;
@@ -358,7 +428,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         AskedName = "";
         Stage = Stage.Calling;
         _sessionMode = Mode;
-        await _client.SendAsync(new Connect(id, Mode, _devices.PcName)); // if the link is gone, the link event resets the stage
+        await _client.SendAsync(new Connect(id, Mode, Settings.UsedName, _access)); // if the link is gone, the link event resets the stage
     }
 
     public Task AcceptAsync()
@@ -395,21 +465,44 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     {
         if (!CanEnterPassword || _secure is not { } secure)
             return;
+        if (NeedsAccessPassword)
+        {
+            if (PasswordInput.Length < AccessPassword.MinLength)
+            {
+                PasswordError = $"An access password has at least {AccessPassword.MinLength} characters.";
+                return;
+            }
+
+            var typed = PasswordInput;
+            await TryAsync(secure, () => AccessPassword.Stretch(typed, _peer));
+            return;
+        }
+
         if (!OneTimePassword.TryRead(PasswordInput, out var password))
         {
             PasswordError = "The password has 8 letters and numbers. 0, O, 1 and I are never used.";
             return;
         }
 
+        await TryAsync(secure, () => password);
+    }
+
+    private async Task TryAsync(SecureSession secure, Func<string> password)
+    {
         PasswordError = "";
         IsCheckingPassword = true;
-        await Task.Run(() => secure.TryPasswordAsync(password)); // a moment of heavy mathematics
+        await Task.Run(async () => // a moment of heavy mathematics
+        {
+            var used = password();
+            _savedSecret = used;
+            await secure.TryPasswordAsync(used);
+        });
     }
 
     /// <summary>Ends the session, or cancels the request if the other PC has not answered yet.</summary>
     public async Task DisconnectAsync()
     {
-        if (Stage is not (Stage.Calling or Stage.Verifying or Stage.InSession))
+        if (Stage is not (Stage.Calling or Stage.Verifying or Stage.Unattended or Stage.InSession))
             return;
         if (Stage == Stage.Verifying && IsHost)
             _guard.Renew(); // it may have been told to the wrong person
@@ -478,7 +571,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     {
         if (Stage == Stage.InSession)
         {
-            _history.Add(new PastSession(_openedAt, DateTimeOffset.Now - _openedAt, PeerId, AskedName, IsHost, _sessionMode));
+            _history.Add(new PastSession(_openedAt, DateTimeOffset.Now - _openedAt, PeerId, AskedName, IsHost, _sessionMode, _access == Access.Password));
             Changed(nameof(History));
             Changed(nameof(IsHistoryEmpty));
         }
@@ -506,6 +599,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         ShowPermissions();
         PasswordInput = "";
         PasswordError = "";
+        _savedSecret = null;
         IsCheckingPassword = false;
         Notice = notice;
         Stage = Stage.Idle;
@@ -526,7 +620,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         await _stop.CancelAsync();
         await _running;
         SetLink(new LinkChanged(LinkState.Connecting));
-        if (!ServerAddress.TryParse(_settings.ServerCode, out var address))
+        if (!ServerAddress.TryParse(_settings.Now.ServerCode, out var address))
         {
             IsEditingServer = true;
             return;
@@ -634,7 +728,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         Notice = "";
         _openedAt = DateTimeOffset.Now;
         ValueTask<bool> SendAsync(SessionMessage message) => secure.SendAsync(message.Encode());
-        var files = new FileTransfers(_devices.ReceiveFolder, SendAsync, () => Has(Permissions.Files), canBrowse: () => IsHost && Has(Permissions.Browse));
+        var isUnattended = IsHost && _access == Access.Password;
+        var files = new FileTransfers(Settings.ReceiveFolder, SendAsync, () => Has(Permissions.Files), canBrowse: () => IsHost && Has(Permissions.Browse), isUnattended);
         _files = files;
         Files = new FilesViewModel(files, _onUi);
         _clipboard = new ClipboardShare(_devices.Clipboard, SendAsync, () => Has(Permissions.Clipboard));
@@ -671,8 +766,14 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
 
         Stage = Stage.InSession;
-        _path = new DirectPath(secure, _route!, _devices.OpenNetwork(_server!), IsHost);
-        _path.Start();
+        if (!IsHost && NeedsAccessPassword && RemembersPassword && _savedSecret is { } secret)
+        {
+            var device = Devices.Find(PeerId) ?? new SavedDevice(PeerId, "My PC", true, null);
+            Devices.Save(device with { IsMine = true, Secret = _devices.Secrets.Protect(secret) });
+        }
+
+        _path = Settings.ConnectsDirectly ? new DirectPath(secure, _route!, _devices.OpenNetwork(_server!), IsHost) : null;
+        _path?.Start();
     }
 
     private async Task TickAsync(SecureSession secure, RemoteViewModel remote)
@@ -719,20 +820,37 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             case Opened:
                 OpenSession(secure);
                 break;
+            case WrongPassword wrong when IsHost && _access == Access.Password:
+                NoteWrongTry();
+                if (wrong.TriesLeft == 0)
+                    _ = EndAsync($"{PasswordGuard.MaxTries} wrong access passwords from {PeerId}. The access password does not work for a while.");
+                break;
             case WrongPassword { TriesLeft: 0 }:
+                if (IsHost)
+                    NoteWrongTry();
                 _ = EndAsync(IsHost
                     ? $"{PasswordGuard.MaxTries} wrong passwords. New requests are blocked for {PasswordGuard.BlockTime.TotalMinutes} minutes. Make a new password to allow them now."
                     : "Too many wrong passwords. The other PC refuses requests for a while.");
                 break;
             case WrongPassword wrong when IsHost:
+                NoteWrongTry();
                 Notice = $"{PeerId} typed a wrong password. {wrong.TriesLeft} tries left.";
                 break;
             case WrongPassword wrong:
                 IsCheckingPassword = false;
                 PasswordInput = "";
                 PasswordError = $"Wrong password. {wrong.TriesLeft} tries left.";
+                if (NeedsAccessPassword && Devices.Find(PeerId) is { Secret: not null } device)
+                    Devices.Save(device with { Secret = null }); // it was changed on that PC
                 break;
         }
+    }
+
+    private void NoteWrongTry()
+    {
+        _history.Add(new WrongTry(DateTimeOffset.Now, PeerId, AskedName, _access == Access.Password));
+        Changed(nameof(WrongTries));
+        Changed(nameof(HasNoWrongTries));
     }
 
     private void Handle(ClientEvent e)
@@ -755,6 +873,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                     break;
                 BecomeIdle(Explain(failed));
                 break;
+            case Received { Message: Incoming { Access: Access.Password } incoming }:
+                AnswerUnattended(incoming);
+                break;
             case Received { Message: Incoming incoming } when _guard.IsBlocked:
                 Notice = $"Refused a request from {incoming.Controller}: requests are blocked after {PasswordGuard.MaxTries} wrong passwords. Make a new password to allow them now.";
                 _ = SendAsync(new Answer(incoming.Session, false));
@@ -769,9 +890,12 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 PeerId = incoming.Controller.ToString();
                 ShowRequest(incoming);
                 break;
+            case Received { Message: SessionStarted started } when Stage == Stage.Unattended && _ownAccess.Guard is null: // just turned off
+                _ = EndAsync("");
+                break;
             // The user of this PC decides, not the server: no session without Accept or Connect.
             case Received { Message: SessionStarted started } when started.Session != _session
-                || !(Stage == Stage.Calling || Stage == Stage.Asked && _accepted):
+                || !(Stage is Stage.Calling or Stage.Unattended || Stage == Stage.Asked && _accepted):
                 _ = SendAsync(new EndSession(started.Session));
                 break;
             case Received { Message: SessionStarted }:
@@ -785,8 +909,41 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
     }
 
+    /// <summary>Only the access password decides. Without a guard this PC does not have one.</summary>
+    private void AnswerUnattended(Incoming incoming)
+    {
+        if (Stage != Stage.Idle || _ownAccess.Guard is not { IsBlocked: false })
+        {
+            _ = SendAsync(new Answer(incoming.Session, false));
+            return;
+        }
+
+        _session = incoming.Session;
+        _peer = incoming.Controller;
+        PeerId = incoming.Controller.ToString();
+        AskedName = Clean(incoming.Name);
+        _sessionMode = incoming.Mode;
+        _access = Access.Password;
+        AllowAll(incoming.Mode.Limit());
+        Notice = $"{PeerId} is typing the access password of this PC.";
+        Stage = Stage.Unattended;
+        _ = SendAsync(new Answer(incoming.Session, true));
+    }
+
+    private void AllowAll(Permissions limit)
+    {
+        AllowControl = limit.HasFlag(Permissions.Control);
+        AllowClipboard = limit.HasFlag(Permissions.Clipboard);
+        AllowFiles = limit.HasFlag(Permissions.Files);
+        AllowBrowse = limit.HasFlag(Permissions.Browse);
+        AllowChat = limit.HasFlag(Permissions.Chat);
+        AllowVoice = limit.HasFlag(Permissions.Voice);
+        AllowSound = limit.HasFlag(Permissions.SystemSound);
+    }
+
     private void ShowRequest(Incoming incoming)
     {
+        _access = Access.Ask;
         _sessionMode = incoming.Mode;
         var limit = incoming.Mode.Limit();
         WantsScreen = limit.HasFlag(Permissions.Screen);
@@ -818,27 +975,31 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private void StartPasswordCheck()
     {
         // Both sides use what they know themselves, so a lie of the server makes the check fail.
-        IsHost = Stage == Stage.Asked;
+        IsHost = Stage is Stage.Asked or Stage.Unattended;
         Page = Page.Home;
         var session = _session;
         SecureSession? secure = null;
         var route = new SessionRoute(bytes => _client!.SendAsync(new Data(session, bytes)), bytes => ReceiveAsync(secure!, bytes));
         secure = IsHost
-            ? SecureSession.ForHost(new SessionContext(session, _sessionMode, Controller: _peer, Host: _me), _guard, route.SendAsync)
-            : SecureSession.ForController(new SessionContext(session, _sessionMode, Controller: _me, Host: _peer), route.SendAsync);
+            ? SecureSession.ForHost(new SessionContext(session, _sessionMode, Controller: _peer, Host: _me, _access), _access == Access.Password ? _ownAccess.Guard! : _guard, route.SendAsync)
+            : SecureSession.ForController(new SessionContext(session, _sessionMode, Controller: _me, Host: _peer, _access), route.SendAsync);
         _secure = secure;
         _route = route;
+        _ = EndIfNoPasswordAsync(secure);
+        if (Stage == Stage.Unattended)
+            return; // nothing to see or do on this PC
         Notice = "";
         Stage = Stage.Verifying;
-        _ = EndIfNoPasswordAsync(secure);
+        if (_savedSecret is { } saved)
+            _ = TryAsync(secure, () => saved);
     }
 
     private async Task EndIfNoPasswordAsync(SecureSession secure)
     {
-        await Task.Delay(_passwordTime);
+        await Task.Delay(Stage == Stage.Unattended && _passwordTime > UnattendedTime ? UnattendedTime : _passwordTime);
         await _onUi(() =>
         {
-            if (secure == _secure && Stage == Stage.Verifying)
+            if (secure == _secure && Stage is Stage.Verifying or Stage.Unattended)
                 _ = EndAsync("The password was not entered in time.");
         });
     }
@@ -855,6 +1016,9 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         {
             _me = id;
             MyId = id.ToString();
+            if (!_ownAccess.Follow(id))
+                Notice = "This PC has a new ID, so its access password was turned off. Set it again in the settings.";
+            Settings.ShowAccess();
         }
         else
             PartnerStatus = "";
@@ -894,8 +1058,13 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     {
         base.Changed(name);
         if (name is nameof(Stage) or nameof(Page))
-            foreach (var page in (string[])[nameof(IsHome), nameof(IsHistory), nameof(ShowsHome), nameof(ShowsHistory)])
+            foreach (var page in (string[])[nameof(IsHome), nameof(IsDevices), nameof(IsHistory), nameof(IsSecurity), nameof(IsSettings),
+                nameof(ShowsHome), nameof(ShowsDevices), nameof(ShowsHistory), nameof(ShowsSecurity), nameof(ShowsSettings)])
                 base.Changed(page);
+        if (name is nameof(Page) && Page == Page.Devices)
+            _ = Devices.CheckAsync();
+        if (name is nameof(PartnerId))
+            base.Changed(nameof(CanSaveDevice));
         foreach (var command in _commands ?? [])
             command.Refresh();
     }

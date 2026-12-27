@@ -30,6 +30,15 @@ public enum SessionRole : byte { Controller = 1, Host = 2 }
 /// <summary>What the controller asks for. The host can allow less, never more.</summary>
 public enum SessionMode : byte { RemoteControl = 1, ViewOnly = 2, FilesOnly = 3, ChatOnly = 4 }
 
+public enum Access : byte
+{
+    /// <summary>The user of the host has to accept, and tells the one-time password.</summary>
+    Ask = 1,
+
+    /// <summary>With the access password of the host, also when nobody is there. Its owner has to turn that on.</summary>
+    Password = 2,
+}
+
 public enum EndReason : byte { Ended = 1, ConnectionLost = 2, TimedOut = 3 }
 
 public abstract record Message
@@ -51,10 +60,10 @@ public abstract record Message
             Error.Type => new Error(r.Code<ErrorCode>()),
             StatusQuery.Type => new StatusQuery(r.Id()),
             StatusReply.Type => new StatusReply(r.Id(), r.Code<Availability>()),
-            Connect.Type => new Connect(r.Id(), r.Code<SessionMode>(), r.Text(Connect.MaxName)),
+            Connect.Type => ReadConnect(ref r),
             ConnectPending.Type => new ConnectPending(r.U32(), r.Id()),
             ConnectFailed.Type => new ConnectFailed(r.Id(), r.Code<ConnectFailure>()),
-            Incoming.Type => new Incoming(r.U32(), r.Id(), r.Code<SessionMode>(), r.Text(Connect.MaxName)),
+            Incoming.Type => ReadIncoming(ref r),
             Answer.Type => new Answer(r.U32(), r.YesNo()),
             SessionStarted.Type => new SessionStarted(r.U32(), r.Id(), r.Code<SessionRole>()),
             EndSession.Type => new EndSession(r.U32()),
@@ -64,6 +73,18 @@ public abstract record Message
         };
         r.End();
         return message;
+    }
+
+    private static Connect ReadConnect(ref PayloadReader r)
+    {
+        var (target, mode, access) = (r.Id(), r.Code<SessionMode>(), r.Code<Access>());
+        return new Connect(target, mode, r.Text(Connect.MaxName), access);
+    }
+
+    private static Incoming ReadIncoming(ref PayloadReader r)
+    {
+        var (session, controller, mode, access) = (r.U32(), r.Id(), r.Code<SessionMode>(), r.Code<Access>());
+        return new Incoming(session, controller, mode, r.Text(Connect.MaxName), access);
     }
 
     protected static byte[] U32(uint value) => PayloadReader.U32(value);
@@ -137,11 +158,11 @@ public sealed record StatusReply(DeviceId Id, Availability Availability) : Messa
 // Sessions
 
 /// <summary>Controller to server. The name is what the controller's PC calls itself; nobody checks it.</summary>
-public sealed record Connect(DeviceId Target, SessionMode Mode, string Name) : Message
+public sealed record Connect(DeviceId Target, SessionMode Mode, string Name, Access Access = Access.Ask) : Message
 {
     public const byte Type = 32;
     public const int MaxName = 64;
-    public override Frame Encode() => new(Type, [.. U32(Target.Value), (byte)Mode, .. PayloadReader.Text(Name, MaxName)]);
+    public override Frame Encode() => new(Type, [.. U32(Target.Value), (byte)Mode, (byte)Access, .. PayloadReader.Text(Name, MaxName)]);
 }
 
 /// <summary>Server to controller: the host is being asked.</summary>
@@ -159,10 +180,10 @@ public sealed record ConnectFailed(DeviceId Target, ConnectFailure Reason) : Mes
 }
 
 /// <summary>Server to host: someone wants to connect.</summary>
-public sealed record Incoming(uint Session, DeviceId Controller, SessionMode Mode, string Name) : Message
+public sealed record Incoming(uint Session, DeviceId Controller, SessionMode Mode, string Name, Access Access = Access.Ask) : Message
 {
     public const byte Type = 35;
-    public override Frame Encode() => new(Type, [.. U32(Session), .. U32(Controller.Value), (byte)Mode, .. PayloadReader.Text(Name, Connect.MaxName)]);
+    public override Frame Encode() => new(Type, [.. U32(Session), .. U32(Controller.Value), (byte)Mode, (byte)Access, .. PayloadReader.Text(Name, Connect.MaxName)]);
 }
 
 /// <summary>Host to server.</summary>

@@ -19,6 +19,7 @@ public sealed class FileTransfers : IAsyncDisposable
     private readonly Func<SessionMessage, ValueTask<bool>> _send;
     private readonly Func<bool> _isAllowed;
     private readonly Func<bool> _canBrowse;
+    private readonly bool _isUnattended;
     private readonly Lock _lock = new();
     private readonly List<Transfer> _all = [];
     private readonly Dictionary<Transfer, Incoming> _incoming = [];
@@ -32,12 +33,14 @@ public sealed class FileTransfers : IAsyncDisposable
 
     /// <param name="isAllowed">The permission for files.</param>
     /// <param name="canBrowse">On the host: the permission to look into folders. The controller leaves it out.</param>
-    public FileTransfers(string receiveFolder, Func<SessionMessage, ValueTask<bool>> send, Func<bool> isAllowed, Func<bool>? canBrowse = null)
+    /// <param name="isUnattended">Nobody is at this PC to say yes, because its owner connected with the access password.</param>
+    public FileTransfers(string receiveFolder, Func<SessionMessage, ValueTask<bool>> send, Func<bool> isAllowed, Func<bool>? canBrowse = null, bool isUnattended = false)
     {
         _receiveFolder = receiveFolder;
         _send = send;
         _isAllowed = isAllowed;
         _canBrowse = canBrowse ?? (() => false);
+        _isUnattended = isUnattended;
         _sending = Task.Run(SendFilesAsync);
     }
 
@@ -269,6 +272,8 @@ public sealed class FileTransfers : IAsyncDisposable
         var transfer = Outgoing(get.Path, TransferState.Asking);
         transfer.Request = get.Request;
         Changed?.Invoke(transfer);
+        if (_isUnattended)
+            await AnswerAsync(transfer, accept: true);
     }
 
     // Receiving
@@ -297,7 +302,10 @@ public sealed class FileTransfers : IAsyncDisposable
             return;
         }
 
-        Add(new Transfer { Name = FileNames.Clean(offer.Name), IsSending = false, Id = offer.Id, Size = offer.Size, Folder = offer.Folder, State = TransferState.Asking });
+        var transfer = new Transfer { Name = FileNames.Clean(offer.Name), IsSending = false, Id = offer.Id, Size = offer.Size, Folder = offer.Folder, State = TransferState.Asking };
+        Add(transfer);
+        if (_isUnattended)
+            await AnswerAsync(transfer, accept: true);
     }
 
     private async Task StartReceivingAsync(Transfer transfer)

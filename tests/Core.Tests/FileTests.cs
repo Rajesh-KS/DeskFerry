@@ -403,4 +403,20 @@ public class FileTransferTests : IDisposable
         await controller.HandleAsync(new FileOffer(2, 3, 1, "again.exe", "")); // the same request does not work twice
         Assert.Equal(TransferState.Asking, controller.All[^1].State);
     }
+
+    [Fact]
+    public async Task On_an_unattended_pc_files_need_no_yes()
+    {
+        var sent = Channel.CreateUnbounded<SessionMessage>();
+        var host = new FileTransfers(Folder("r"), m => ValueTask.FromResult(sent.Writer.TryWrite(m)), () => true, canBrowse: () => true, isUnattended: true);
+        await host.HandleAsync(new FileOffer(1, 5, 0, "a.txt", ""));
+        Assert.Equal(new FileAnswer(1, true), await sent.Reader.ReadAsync());
+        Assert.Equal(TransferState.Running, host.All[0].State);
+
+        // Without the permission nothing changes.
+        var closed = new FileTransfers(Folder("r"), m => ValueTask.FromResult(sent.Writer.TryWrite(m)), () => false, isUnattended: true);
+        await closed.HandleAsync(new FileOffer(1, 5, 0, "a.txt", ""));
+        Assert.Equal(new FileAnswer(1, false), await sent.Reader.ReadAsync());
+        await host.DisposeAsync();
+    }
 }

@@ -224,13 +224,14 @@ public class SecureSessionTests
 
     // The server could lie about who is calling. Then the two sides do not agree and nothing opens.
     [Theory]
-    [InlineData(8u, 2, 111_111_111u, 222_222_222u)]
-    [InlineData(7u, 1, 111_111_111u, 222_222_222u)]
-    [InlineData(7u, 2, 333_333_333u, 222_222_222u)]
-    [InlineData(7u, 2, 111_111_111u, 333_333_333u)]
-    public async Task Both_sides_must_agree_who_does_what(uint session, int mode, uint controller, uint host)
+    [InlineData(8u, 2, 111_111_111u, 222_222_222u, 1)]
+    [InlineData(7u, 1, 111_111_111u, 222_222_222u, 1)]
+    [InlineData(7u, 2, 333_333_333u, 222_222_222u, 1)]
+    [InlineData(7u, 2, 111_111_111u, 333_333_333u, 1)]
+    [InlineData(7u, 2, 111_111_111u, 222_222_222u, 2)]
+    public async Task Both_sides_must_agree_who_does_what(uint session, int mode, uint controller, uint host, int access)
     {
-        var wire = new Wire(hostSees: new SessionContext(session, (SessionMode)mode, new DeviceId(controller), new DeviceId(host)));
+        var wire = new Wire(hostSees: new SessionContext(session, (SessionMode)mode, new DeviceId(controller), new DeviceId(host), (Access)access));
         try
         {
             await wire.TryPassword(wire.Guard.Password);

@@ -180,6 +180,48 @@ public class ScreenTests
         other.Model.Files!.Questions[0].AllowCommand.Execute(null);
         await other.Until(_ => File.Exists(Path.Combine(target, "printer-driver.zip")));
         await mine.Model.DisconnectAsync();
+        await other.Until(m => m.Stage == Stage.Idle);
+
+        // The other pages, and a PC that opens with its access password.
+        other.Model.Page = Page.Settings;
+        await other.Expect("16-settings", ["Unattended access", "Unattended access is off", "Turn on", "Start DeskFerry when I sign in to Windows", "Name shown to others", "Received files are saved in"], ["This PC is protected", "Write it down before you turn it on. It is not shown again."]);
+        other.Model.Settings.SuggestCommand.Execute(null);
+        await other.Expect("17-suggested-password", ["Write it down before you turn it on. It is not shown again."], []);
+        var password = other.Model.Settings.Suggested;
+        await other.Model.Settings.TurnOnAsync();
+        await other.Expect("18-access-is-on", ["Unattended access is on", "Change password", "Turn off"], ["Write it down before you turn it on. It is not shown again."]);
+        other.Model.Page = Page.Home;
+
+        mine.Model.Page = Page.Devices;
+        await mine.Expect("19-no-devices", ["My devices", "No devices yet.", "Add"], []);
+        (mine.Model.Devices.NewId, mine.Model.Devices.NewName, mine.Model.Devices.NewIsMine) = (other.Model.MyId, "Home PC", true);
+        mine.Model.Devices.AddCommand.Execute(null);
+        await mine.Until(m => m.Devices.Items is [{ Status: "Online" }]);
+        await mine.Expect("20-devices", ["Home PC", "Connect", "Remove"], ["No devices yet.", "Forget password"]);
+        mine.Model.Mode = SessionMode.RemoteControl;
+        mine.Model.Devices.Items[0].ConnectCommand.Execute(null);
+        await mine.Until(m => m.Stage == Stage.Verifying);
+        await mine.Expect("21-access-password", ["Enter password", "Remember it on this PC", "The access password that you chose in the settings of that PC. The password itself is never sent, and five wrong tries block it for a while."], []);
+        Assert.Null(other.Window.Request); // nobody is asked
+        await other.Expect("22-unattended", ["This PC", $"{mine.Model.MyId} is typing the access password of this PC."], ["Tell them this password"]);
+        mine.Model.PasswordInput = "not this password";
+        await mine.Model.EnterPasswordAsync();
+        await mine.Until(m => m.PasswordError.Contains("4 tries left"));
+        mine.Model.PasswordInput = password;
+        await mine.Model.EnterPasswordAsync();
+        await mine.Until(m => m.Stage == Stage.InSession);
+        await other.Until(m => m.Stage == Stage.InSession);
+        await other.Expect("23-unattended-sign", [$"{mine.Model.MyId} can see and control this PC", "Disconnect"], [], other.Window.Sign);
+        await other.Model.DisconnectAsync();
+        await mine.Until(m => m.Stage == Stage.Idle);
+        other.Model.Page = Page.Security;
+        await other.Expect("24-security", ["How this PC is protected", "End-to-end encrypted", "Wrong access password", "About DeskFerry", "Show licenses"], ["Nobody typed a wrong password for this PC."]);
+
+        // Unattended access must survive closing the window.
+        other.Window.Close();
+        Assert.False(other.Window.IsVisible);
+        other.Window.ShowAgain();
+        Assert.True(other.Window.IsVisible);
 
         Assert.Equal("", bindingErrors.ToString());
     });
@@ -210,6 +252,7 @@ public class ScreenTests
         public async ValueTask DisposeAsync()
         {
             await Model.DisposeAsync();
+            Window.IsQuitting = true;
             Window.Close();
         }
     }
@@ -217,7 +260,7 @@ public class ScreenTests
     private static OpenApp Open(string folder)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server)), a => dispatcher.InvokeAsync(a).Task);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new FakeInput(), new FakeClipboard(), new FakeSound(), server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup()), a => dispatcher.InvokeAsync(a).Task);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,

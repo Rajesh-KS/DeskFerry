@@ -1,6 +1,8 @@
 using System.IO;
 using System.Security.Cryptography;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using DeskFerry.Core.Direct;
 using DeskFerry.Core.Security;
 using DeskFerry.Windows;
@@ -10,14 +12,19 @@ namespace DeskFerry.App;
 public partial class App : Application
 {
     private Mutex? _onlyOne;
+    private EventWaitHandle? _showAgain;
+    private TrayIcon? _tray;
 
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        ShutdownMode = ShutdownMode.OnExplicitShutdown; // it can go on without a window
         _onlyOne = new Mutex(initiallyOwned: true, @"Local\DeskFerry", out var first);
+        _showAgain = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\DeskFerry.Show");
         if (!first)
         {
-            Fail("DeskFerry is already open.");
+            _showAgain.Set(); // the open one comes to the front
+            Shutdown();
             return;
         }
 
@@ -44,10 +51,40 @@ public partial class App : Application
         var devices = new AppDevices(Environment.MachineName,
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads", "DeskFerry"),
             () => new WindowsScreen(), new JpegCodec(), new H264Codec(), new WindowsInput(), new WindowsClipboard(), new WindowsSound(),
-            server => new UdpNetwork(server));
+            server => new UdpNetwork(server), new SecretStore(), new Startup());
         var model = new MainViewModel(key, settings, devices, action => Dispatcher.InvokeAsync(action).Task);
-        new MainWindow(model).Show();
+        var window = new MainWindow(model);
+        window.Closed += (_, _) => Shutdown();
+        ThreadPool.RegisterWaitForSingleObject(_showAgain, (_, _) => Dispatcher.InvokeAsync(window.ShowAgain), null, Timeout.Infinite, executeOnlyOnce: false);
+        ShowTrayIcon(window);
+        if (!e.Args.Contains(WindowsStartup.InBackground) || settings.Now.ServerCode is null)
+            window.Show();
         await model.StartAsync();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _tray?.Dispose();
+        base.OnExit(e);
+    }
+
+    private void ShowTrayIcon(MainWindow window)
+    {
+        var tray = _tray = new TrayIcon("DeskFerry");
+        tray.Clicked += window.ShowAgain;
+        tray.MenuWanted += () =>
+        {
+            var open = new MenuItem { Header = "Open DeskFerry", FontWeight = FontWeights.SemiBold };
+            open.Click += (_, _) => window.ShowAgain();
+            var quit = new MenuItem { Header = "Quit" };
+            quit.Click += (_, _) =>
+            {
+                window.IsQuitting = true;
+                window.Close();
+            };
+            tray.ComeToFront();
+            new ContextMenu { Items = { open, quit }, Placement = PlacementMode.MousePoint, IsOpen = true }.Focus();
+        };
     }
 
     private void Fail(string message)

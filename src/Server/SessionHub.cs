@@ -82,7 +82,7 @@ public sealed class SessionHub(TimeProvider time)
                 _sessions.Add(controller, session);
                 _sessions.Add(host, session);
                 controller.Send(new ConnectPending(session.Id, target));
-                host.Send(new Incoming(session.Id, controller.Id, request.Mode, request.Name));
+                host.Send(new Incoming(session.Id, controller.Id, request.Mode, request.Name, request.Access));
             }
         }
     }
