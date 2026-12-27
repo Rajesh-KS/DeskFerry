@@ -1,0 +1,654 @@
+using System.IO;
+using DeskFerry.App;
+using DeskFerry.Core.Client;
+using DeskFerry.Core.Direct;
+using DeskFerry.Core.Protocol;
+using DeskFerry.Core.Security;
+using DeskFerry.Core.Session;
+using DeskFerry.Core.Tests;
+using DeskFerry.Server;
+using DeskFerry.Server.Tests;
+using Xunit;
+
+namespace DeskFerry.App.Tests;
+
+/// <summary>The app without its window, against a real server.</summary>
+public class MainViewModelTests : IAsyncLifetime
+{
+    private readonly TempFolder _folder = new();
+    private readonly RelayServer _server;
+    private readonly List<Pc> _pcs = [];
+
+    public MainViewModelTests() => _server = RelayServer.Start(new ServerOptions
+    {
+        DataFolder = _folder.File("server"), Port = 0, ConnectionsPerMinute = 1000, NewDevicesPerHour = 1000,
+    });
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        foreach (var pc in _pcs)
+            await pc.App.DisposeAsync();
+        await _server.DisposeAsync();
+        _folder.Dispose();
+    }
+
+    private string ServerCode => $"127.0.0.1:{_server.Port}#{_server.Fingerprint}";
+
+    private sealed class Pc(string folder, TimeSpan? passwordTime = null)
+    {
+        private readonly Lock _ui = new();
+        private MainViewModel? _app;
+
+        public FakeScreen Screen { get; } = new();
+        public FakeInput Input { get; } = new();
+        public FakeClipboard Clipboard { get; } = new();
+        public FakeSound Sound { get; } = new();
+
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound, server => new UdpNetwork(server)), action =>
+        {
+            lock (_ui)
+                action();
+            return Task.CompletedTask;
+        }, passwordTime);
+
+        public Task Until(Func<MainViewModel, bool> condition, string what) =>
+            Wait.Until(() => Task.FromResult(condition(App)), what);
+    }
+
+    private Pc NewPc(TimeSpan? passwordTime = null)
+    {
+        var pc = new Pc(_folder.File($"pc{_pcs.Count}"), passwordTime);
+        _pcs.Add(pc);
+        return pc;
+    }
+
+    private async Task<Pc> OnlinePc(TimeSpan? passwordTime = null)
+    {
+        var pc = NewPc(passwordTime);
+        await pc.App.StartAsync();
+        pc.App.ServerCode = ServerCode;
+        await pc.App.SaveServerAsync();
+        await pc.Until(a => a.IsOnline, "online");
+        return pc;
+    }
+
+    private async Task<(Pc Controller, Pc Host)> Calling(TimeSpan? hostPasswordTime = null, SessionMode mode = SessionMode.RemoteControl)
+    {
+        var controller = await OnlinePc();
+        var host = await OnlinePc(hostPasswordTime);
+        controller.App.Mode = mode;
+        controller.App.PartnerId = host.App.MyId;
+        await controller.App.ConnectAsync();
+        await host.Until(a => a.Stage == Stage.Asked, "the question");
+        await controller.Until(a => a.Stage == Stage.Calling, "calling");
+        return (controller, host);
+    }
+
+    private async Task<(Pc Controller, Pc Host)> Accepted(TimeSpan? hostPasswordTime = null, SessionMode mode = SessionMode.RemoteControl, Action<MainViewModel>? choose = null)
+    {
+        var (controller, host) = await Calling(hostPasswordTime, mode);
+        choose?.Invoke(host.App);
+        await host.App.AcceptAsync();
+        await host.Until(a => a.Stage == Stage.Verifying, "the host to wait for the password");
+        await controller.Until(a => a.Stage == Stage.Verifying, "the question for the password");
+        return (controller, host);
+    }
+
+    private static async Task Enter(Pc controller, string password)
+    {
+        controller.App.PasswordInput = password;
+        await controller.App.EnterPasswordAsync();
+        await controller.Until(a => !a.IsCheckingPassword, "the end of the password check");
+    }
+
+    private async Task<(Pc Controller, Pc Host)> InSession(SessionMode mode = SessionMode.RemoteControl, Action<MainViewModel>? choose = null)
+    {
+        var (controller, host) = await Accepted(mode: mode, choose: choose);
+        await Enter(controller, host.App.Password);
+        await host.Until(a => a.Stage == Stage.InSession, "session on the host");
+        await controller.Until(a => a.Stage == Stage.InSession, "session on the controller");
+        await controller.Until(a => a.Remote is { } r && (r.CanSee || r.CanControl || r.CanChat), "the permissions");
+        return (controller, host);
+    }
+
+    private static async Task<FrameUpdate> NextFrame(Pc controller)
+    {
+        var frame = new TaskCompletionSource<FrameUpdate>();
+        void Take(FrameUpdate f) => frame.TrySetResult(f);
+        controller.App.Remote!.FrameArrived += Take;
+        try
+        {
+            return await frame.Task.WaitAsync(Wait.Long);
+        }
+        finally
+        {
+            if (controller.App.Remote is { } remote)
+                remote.FrameArrived -= Take;
+        }
+    }
+
+    [Fact]
+    public async Task First_start_asks_for_the_server_and_remembers_it()
+    {
+        var pc = NewPc();
+        await pc.App.StartAsync();
+        Assert.True(pc.App.IsEditingServer);
+
+        pc.App.ServerCode = "not a code";
+        await pc.App.SaveServerAsync();
+        Assert.NotNull(pc.App.ServerCodeError);
+        Assert.True(pc.App.IsEditingServer);
+
+        pc.App.ServerCode = ServerCode;
+        await pc.App.SaveServerAsync();
+        Assert.Null(pc.App.ServerCodeError);
+        Assert.False(pc.App.IsEditingServer);
+        await pc.Until(a => a.IsOnline, "online");
+        Assert.Matches(@"^\d{3} \d{3} \d{3}$", pc.App.MyId);
+
+        Assert.Equal(ServerCode, new AppSettings(_folder.File("pc0")).ServerCode);
+        var again = new Pc(_folder.File("pc0"));
+        _pcs.Add(again);
+        await again.App.StartAsync();
+        Assert.False(again.App.IsEditingServer);
+        await again.Until(a => a.IsOnline, "online after the next start");
+    }
+
+    [Fact]
+    public async Task Typing_an_id_shows_whether_that_pc_is_online()
+    {
+        var me = await OnlinePc();
+        var other = await OnlinePc();
+        me.App.PartnerId = other.App.MyId.Replace(" ", "");
+        await me.Until(a => a.PartnerStatus == "Online", "online status");
+
+        await other.App.DisposeAsync();
+        await Wait.Until(async () =>
+        {
+            await me.App.CheckPartnerAsync();
+            return me.App.PartnerStatus == "Offline";
+        }, "offline status");
+
+        me.App.PartnerId = "123";
+        Assert.Equal("", me.App.PartnerStatus);
+        Assert.False(me.App.ConnectCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task Accept_opens_a_session_and_messages_go_both_ways()
+    {
+        var (controller, host) = await InSession();
+        Assert.Equal(host.App.MyId, controller.App.PeerId);
+        Assert.Equal(controller.App.MyId, host.App.PeerId);
+
+        controller.App.Draft = "  नमस्ते  ";
+        await controller.App.SendAsync();
+        Assert.Equal("", controller.App.Draft);
+        host.App.Draft = "Hello";
+        await host.App.SendAsync();
+        await host.Until(a => a.Messages.Count == 2, "both messages on the host");
+        await controller.Until(a => a.Messages.Count == 2, "both messages on the controller");
+        Assert.Equal("नमस्ते", host.App.Messages.Single(m => !m.IsMine).Text);
+        Assert.Equal("Hello", controller.App.Messages.Single(m => !m.IsMine).Text);
+
+        await host.App.DisconnectAsync();
+        await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
+        await host.Until(a => a.Stage == Stage.Idle, "the end on the host");
+        Assert.Equal("The session has ended.", controller.App.Notice);
+    }
+
+    [Fact]
+    public async Task Without_the_password_nothing_can_be_sent()
+    {
+        var (controller, host) = await Accepted();
+        Assert.True(host.App.IsHost);
+        Assert.False(controller.App.IsHost);
+        foreach (var pc in new[] { controller, host })
+        {
+            pc.App.Draft = "too early";
+            Assert.False(pc.App.SendCommand.CanExecute(null));
+            await pc.App.SendAsync();
+            Assert.Empty(pc.App.Messages);
+        }
+    }
+
+    [Fact]
+    public async Task The_password_can_be_typed_loosely_and_works_only_once()
+    {
+        var (controller, host) = await Accepted();
+        var password = host.App.Password;
+        Assert.Matches("^[2-9A-Z]{4} [2-9A-Z]{4}$", password);
+        await Enter(controller, " " + password.ToLowerInvariant().Replace(" ", "-"));
+        await controller.Until(a => a.Stage == Stage.InSession, "the session");
+        Assert.NotEqual(password, host.App.Password);
+        Assert.Equal("", controller.App.PasswordInput);
+    }
+
+    [Fact]
+    public async Task A_typing_mistake_does_not_use_up_a_try()
+    {
+        var (controller, host) = await Accepted();
+        await Enter(controller, "K7M4 X2Q0");
+        Assert.Contains("never used", controller.App.PasswordError);
+        await Enter(controller, "WRXN GPWD");
+        Assert.Equal("Wrong password. 4 tries left.", controller.App.PasswordError);
+        await host.Until(a => a.Notice.Contains("4 tries left"), "the warning on the host");
+
+        await Enter(controller, host.App.Password);
+        await controller.Until(a => a.Stage == Stage.InSession, "the session");
+        Assert.Equal("", controller.App.PasswordError);
+    }
+
+    [Fact]
+    public async Task Five_wrong_passwords_end_the_session_and_block_new_requests()
+    {
+        var (controller, host) = await Accepted();
+        for (var i = 0; i < 5; i++)
+            await Enter(controller, "WRXN GPWD");
+        await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
+        await host.Until(a => a.Stage == Stage.Idle, "the end on the host");
+        Assert.Contains("wrong passwords", controller.App.Notice);
+        Assert.Contains("blocked", host.App.Notice);
+
+        await controller.App.ConnectAsync();
+        await controller.Until(a => a.Stage == Stage.Idle && a.Notice != "", "the refusal");
+        Assert.Contains("declined", controller.App.Notice);
+        Assert.Equal(Stage.Idle, host.App.Stage);
+        Assert.Contains("blocked", host.App.Notice);
+
+        host.App.NewPasswordCommand.Execute(null); // the owner lifts the block
+        await controller.App.ConnectAsync();
+        await host.Until(a => a.Stage == Stage.Asked, "a normal question again");
+    }
+
+    [Fact]
+    public async Task A_session_without_a_password_ends_after_a_while()
+    {
+        var (controller, host) = await Accepted(hostPasswordTime: TimeSpan.FromSeconds(1));
+        await host.Until(a => a.Stage == Stage.Idle, "the end on the host");
+        await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
+        Assert.Contains("in time", host.App.Notice);
+    }
+
+    [Fact]
+    public async Task The_time_limit_does_not_end_a_session_that_is_open()
+    {
+        var (controller, host) = await Accepted(hostPasswordTime: TimeSpan.FromSeconds(2));
+        await Enter(controller, host.App.Password);
+        await Task.Delay(2500);
+        Assert.Equal(Stage.InSession, host.App.Stage);
+    }
+
+    [Fact]
+    public async Task A_host_that_cancels_gets_a_new_password()
+    {
+        var (controller, host) = await Accepted();
+        var told = host.App.Password;
+        await host.App.DisconnectAsync();
+        Assert.NotEqual(told, host.App.Password);
+        await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
+    }
+
+    [Fact]
+    public async Task The_password_can_be_hidden()
+    {
+        var pc = await OnlinePc();
+        Assert.Equal(pc.App.Password, pc.App.ShownPassword);
+        pc.App.HidePasswordCommand.Execute(null);
+        Assert.Equal("•••• ••••", pc.App.ShownPassword);
+        pc.App.HidePasswordCommand.Execute(null);
+        Assert.Equal(pc.App.Password, pc.App.ShownPassword);
+    }
+
+    [Fact]
+    public async Task Id_and_password_can_be_copied_together()
+    {
+        var pc = await OnlinePc();
+        Assert.Equal($"DeskFerry ID: {pc.App.MyId}\nPassword: {pc.App.Password}", pc.App.IdAndPassword);
+    }
+
+    [Fact]
+    public async Task The_controller_sees_the_screen_and_can_control()
+    {
+        var (controller, host) = await InSession();
+        host.Screen.Colour = 77;
+        Assert.Equal(77, (await NextFrame(controller)).Parts[0].Pixels[0]);
+        await controller.Until(a => a.Remote!.CanControl, "control");
+        await controller.App.Remote!.Send(new MouseMove(0, 3, 4));
+        await host.Until(_ => host.Input.Done.Count == 1, "the mouse move");
+        Assert.Contains("can see and control", host.App.HostText);
+
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        await Task.Delay(300);
+        var captures = host.Screen.Captures;
+        await Task.Delay(300);
+        Assert.Equal(captures, host.Screen.Captures);
+        Assert.True(host.Input.Released > 0);
+        Assert.Equal("", host.App.HostText);
+        Assert.Null(controller.App.Remote);
+    }
+
+    [Fact]
+    public async Task View_only_shows_the_screen_but_does_not_control()
+    {
+        var (controller, host) = await InSession(SessionMode.ViewOnly);
+        host.Screen.Colour = 77;
+        await NextFrame(controller);
+        Assert.False(controller.App.Remote!.CanControl);
+        await controller.App.Remote!.Send(new MouseButton(PointerButton.Left, true));
+        await Task.Delay(200);
+        Assert.Empty(host.Input.Done);
+        Assert.Contains("can see this PC", host.App.HostText);
+        Assert.False(host.App.CanGiveControl);
+    }
+
+    [Fact]
+    public async Task Chat_only_never_touches_the_screen()
+    {
+        var (controller, host) = await InSession(SessionMode.ChatOnly);
+        Assert.False(controller.App.Remote!.CanSee);
+        await Task.Delay(300);
+        Assert.Equal(0, host.Screen.Captures);
+        controller.App.Draft = "hi";
+        await controller.App.SendAsync();
+        await host.Until(a => a.Messages.Count == 1, "the message");
+    }
+
+    [Fact]
+    public async Task The_host_chooses_what_is_allowed()
+    {
+        var (controller, host) = await InSession(choose: a =>
+        {
+            a.AllowControl = false;
+            a.AllowChat = false;
+        });
+        Assert.True(controller.App.Remote!.CanSee);
+        Assert.False(controller.App.Remote!.CanControl || controller.App.CanChat || host.App.CanChat);
+        controller.App.Draft = "hello?";
+        Assert.False(controller.App.SendCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task The_host_can_take_the_mouse_back_and_give_it_again()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.Remote!.CanControl, "control");
+        host.App.ToggleControlCommand.Execute(null);
+        await controller.Until(a => !a.Remote!.CanControl, "no control");
+        Assert.False(host.App.PeerHasControl);
+        host.App.ToggleControlCommand.Execute(null);
+        await controller.Until(a => a.Remote!.CanControl, "control again");
+    }
+
+    [Fact]
+    public async Task The_request_says_who_asks_for_what()
+    {
+        var (controller, host) = await Calling(mode: SessionMode.ViewOnly);
+        Assert.Contains("see the screen", host.App.AskedText);
+        Assert.Equal("TESTPC", host.App.AskedName); // the invisible character is gone
+        Assert.True(host.App.IsFirstTime && host.App.WantsScreen && !host.App.WantsControl);
+        Assert.InRange(host.App.SecondsLeft, 25, 30);
+        await host.Until(a => a.SecondsLeft <= 28, "the count down");
+        await host.App.DeclineAsync();
+        await controller.Until(a => a.Stage == Stage.Idle, "the answer");
+    }
+
+    [Fact]
+    public async Task Only_sessions_with_the_right_password_are_remembered()
+    {
+        var (controller, host) = await Accepted();
+        await Enter(controller, "WRXN GPWD");
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        Assert.Empty(new SessionHistory(_folder.File("pc1")).All);
+
+        await controller.App.ConnectAsync();
+        await host.Until(a => a.Stage == Stage.Asked, "the question");
+        Assert.True(host.App.IsFirstTime);
+        await host.App.AcceptAsync();
+        await controller.Until(a => a.Stage == Stage.Verifying, "the password question");
+        await Enter(controller, host.App.Password);
+        await host.Until(a => a.Stage == Stage.InSession, "the session");
+        await host.App.DisconnectAsync();
+        await controller.Until(a => a.Stage == Stage.Idle, "the end");
+
+        var past = Assert.Single(new SessionHistory(_folder.File("pc1")).All);
+        Assert.Equal((controller.App.MyId, "TESTPC", true, SessionMode.RemoteControl), (past.PeerId, past.PeerName, past.IsHost, past.Mode));
+        Assert.False(Assert.Single(new SessionHistory(_folder.File("pc0")).All).IsHost);
+
+        await controller.App.ConnectAsync();
+        await host.Until(a => a.Stage == Stage.Asked, "the next question");
+        Assert.False(host.App.IsFirstTime);
+    }
+
+    [Fact]
+    public async Task A_file_goes_to_the_other_pc_after_its_user_allows_it()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.CanSendFiles, "the permission");
+        var path = _folder.File("driver.zip");
+        await File.WriteAllBytesAsync(path, new byte[700_000]);
+        controller.App.Files!.Send([path]);
+        await host.Until(a => a.Files!.Questions.Count == 1, "the question");
+        Assert.Contains("Downloads", host.App.Files!.Questions[0].AskText);
+        Assert.Equal("Waiting for them to allow", controller.App.Files!.Transfers[0].StatusText);
+
+        host.App.Files!.Questions[0].AllowCommand.Execute(null);
+        await controller.Until(a => a.Files!.Transfers[0].StatusText == "Sent", "the end of the transfer");
+        await host.Until(a => a.Files!.Transfers[0].HasFile, "the file");
+        Assert.Empty(host.App.Files!.Questions);
+        Assert.Equal(700_000, new FileInfo(host.App.Files!.Transfers[0].SavedAs!).Length);
+
+        await host.App.DisconnectAsync();
+        Assert.Null(host.App.Files);
+    }
+
+    [Fact]
+    public async Task Copied_text_is_shared_only_during_the_session()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.Remote!.Allowed.HasFlag(Permissions.Clipboard), "the permission");
+        controller.Clipboard.Copy("from controller");
+        await host.Until(_ => host.Clipboard.Text == "from controller", "the text on the host");
+        host.Clipboard.Copy("from host");
+        await controller.Until(_ => controller.Clipboard.Text == "from host", "the text on the controller");
+
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        host.Clipboard.Copy("later");
+        await Task.Delay(300);
+        Assert.Equal("from host", controller.Clipboard.Text);
+    }
+
+    [Fact]
+    public async Task The_session_leaves_the_server_if_there_is_a_direct_way()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.Remote!.Status.StartsWith("Direct"), "the direct way");
+        host.App.Draft = "still here";
+        await host.App.SendAsync();
+        await controller.Until(a => a.Messages.Count == 1, "the message");
+        controller.Clipboard.Copy("directly");
+        await host.Until(_ => host.Clipboard.Text == "directly", "the text");
+        await host.App.DisconnectAsync();
+        await controller.Until(a => a.Stage == Stage.Idle, "the end");
+    }
+
+    [Fact]
+    public async Task Each_user_turns_on_only_his_own_microphone()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.CanTalk && host.App.CanTalk, "the permission");
+        Assert.False(controller.App.IsMicrophoneOn || host.App.IsMicrophoneOn);
+        controller.App.IsMicrophoneOn = true;
+        await host.Until(a => a.SoundText == "Their microphone is on", "the information");
+        Assert.True(controller.App.IsMicrophoneOn);
+        Assert.Null(host.Sound.Microphone);
+        host.App.IsMicrophoneOn = true;
+        Assert.NotNull(host.Sound.Microphone);
+
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        Assert.Null(controller.Sound.Microphone);
+        Assert.Null(host.Sound.Microphone);
+        Assert.False(host.App.IsMicrophoneOn);
+    }
+
+    [Fact]
+    public async Task The_sound_of_a_pc_is_shared_only_if_its_user_allows_it()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.CanTalk, "the permissions");
+        Assert.False(controller.App.CanListen); // off unless the host turns it on
+        controller.App.IsSoundOn = true;
+        await Task.Delay(200);
+        Assert.Null(host.Sound.System);
+        Assert.False(controller.App.IsSoundOn);
+    }
+
+    [Fact]
+    public async Task With_permission_the_controller_can_listen_to_the_host()
+    {
+        var (controller, host) = await InSession(choose: a => a.AllowSound = true);
+        await controller.Until(a => a.CanListen, "the permission");
+        Assert.Null(host.Sound.System); // only when he asks
+        controller.App.IsSoundOn = true;
+        await host.Until(a => a.SoundText == "They hear the sound of this PC", "the information");
+        Assert.NotNull(host.Sound.System);
+        Assert.False(host.App.CanListen);
+    }
+
+    [Fact]
+    public async Task Folders_are_closed_unless_the_host_opens_them()
+    {
+        var (controller, host) = await InSession(SessionMode.FilesOnly);
+        await controller.Until(a => a.CanSendFiles, "the permission");
+        Assert.False(controller.App.CanBrowse);
+        Assert.Equal(0, host.Screen.Captures);
+        await controller.App.Files!.OpenAsync("");
+        await controller.Until(a => a.Files!.BrowseNotice.Contains("cannot be opened"), "the refusal");
+    }
+
+    [Fact]
+    public async Task With_permission_the_folders_can_be_seen()
+    {
+        var (controller, _) = await InSession(SessionMode.FilesOnly, a => a.AllowBrowse = true);
+        await controller.Until(a => a.CanBrowse, "the permission");
+        await controller.App.Files!.OpenAsync("");
+        await controller.Until(a => a.Files!.Items.Count > 0, "the drives");
+        Assert.True(controller.App.Files!.Items.All(i => i.IsFolder));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\me", @"C:\Users")]
+    [InlineData(@"C:\Users", @"C:\")]
+    [InlineData(@"C:\", "")]
+    public void The_folder_above_is_found(string path, string parent)
+    {
+        Assert.Equal(parent, FilesViewModel.Parent(path));
+    }
+
+    [Fact]
+    public async Task Decline_opens_nothing_and_says_so()
+    {
+        var (controller, host) = await Calling();
+        await host.App.DeclineAsync();
+        Assert.Equal(Stage.Idle, host.App.Stage);
+        await controller.Until(a => a.Stage == Stage.Idle, "the answer");
+        Assert.Equal($"{host.App.MyId} declined.", controller.App.Notice);
+    }
+
+    [Fact]
+    public async Task Cancel_takes_the_question_away_from_the_host()
+    {
+        var (controller, host) = await Calling();
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the question to close");
+        await controller.Until(a => a.Stage == Stage.Idle, "idle");
+    }
+
+    [Fact]
+    public async Task Cancel_works_even_before_the_server_has_answered()
+    {
+        var controller = await OnlinePc();
+        var host = await OnlinePc();
+        controller.App.PartnerId = host.App.MyId;
+        var connecting = controller.App.ConnectAsync();
+        await controller.App.DisconnectAsync();
+        await connecting;
+        await Task.Delay(500);
+        Assert.Equal(Stage.Idle, controller.App.Stage);
+        Assert.Equal(Stage.Idle, host.App.Stage);
+    }
+
+    [Fact]
+    public async Task Connect_cancel_connect_in_a_hurry_does_not_leave_the_host_waiting()
+    {
+        var controller = await OnlinePc();
+        var host = await OnlinePc();
+        controller.App.PartnerId = host.App.MyId;
+        await controller.App.ConnectAsync();
+        await controller.App.DisconnectAsync();
+        await controller.App.ConnectAsync();
+        await Task.Delay(500);
+        Assert.Equal(controller.App.Stage == Stage.Calling, host.App.Stage == Stage.Asked);
+    }
+
+    [Fact]
+    public async Task Pressing_save_twice_does_not_start_two_connections()
+    {
+        var pc = NewPc();
+        await pc.App.StartAsync();
+        pc.App.ServerCode = ServerCode;
+        var seen = "";
+        pc.App.PropertyChanged += (_, _) => seen += pc.App.LinkText;
+        await Task.WhenAll(pc.App.SaveServerAsync(), pc.App.SaveServerAsync(), pc.App.SaveServerAsync());
+        await Task.Delay(1500);
+        Assert.Equal("Server online", pc.App.LinkText);
+        Assert.DoesNotContain("already open", seen);
+    }
+
+    [Fact]
+    public async Task A_lost_server_ends_the_session_on_the_screen()
+    {
+        var (controller, host) = await InSession();
+        await _server.DisposeAsync();
+        await controller.Until(a => a.Stage == Stage.Idle && !a.IsOnline, "idle and not online");
+        await host.Until(a => a.Stage == Stage.Idle && !a.IsOnline, "idle and not online");
+        Assert.Contains("Trying again", controller.App.LinkText);
+    }
+
+    [Fact]
+    public async Task An_offline_partner_is_explained()
+    {
+        var controller = await OnlinePc();
+        controller.App.PartnerId = controller.App.MyId == "100 000 000" ? "100000001" : "100000000";
+        await controller.App.ConnectAsync();
+        await controller.Until(a => a.Notice != "", "an explanation");
+        Assert.Equal(Stage.Idle, controller.App.Stage);
+        Assert.Contains("offline", controller.App.Notice);
+    }
+
+    [Fact]
+    public async Task A_very_long_or_empty_message_cannot_be_sent()
+    {
+        var (controller, _) = await InSession();
+        controller.App.Draft = "   ";
+        Assert.False(controller.App.SendCommand.CanExecute(null));
+        controller.App.Draft = new string('x', MainViewModel.MaxMessage + 1);
+        Assert.False(controller.App.SendCommand.CanExecute(null));
+        controller.App.Draft = new string('x', MainViewModel.MaxMessage);
+        Assert.True(controller.App.SendCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void Damaged_settings_do_not_stop_the_app()
+    {
+        Directory.CreateDirectory(_folder.File("pc9"));
+        File.WriteAllText(_folder.File("pc9/settings.json"), "{ broken");
+        Assert.Null(new AppSettings(_folder.File("pc9")).ServerCode);
+    }
+}

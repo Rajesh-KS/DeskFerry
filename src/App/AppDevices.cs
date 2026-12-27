@@ -1,0 +1,11 @@
+using DeskFerry.Core;
+using DeskFerry.Core.Direct;
+using DeskFerry.Core.Session;
+
+namespace DeskFerry.App;
+
+/// <summary>What the app needs from this PC. Tests use pretended ones.</summary>
+/// <param name="ReceiveFolder">Where files from other PCs are saved.</param>
+public sealed record AppDevices(
+    string PcName, string ReceiveFolder, Func<IScreenSource> OpenScreen, IPictureCodec Images, IVideoCodec Video, IInput Input, IClipboard Clipboard,
+    ISoundDevices Sound, Func<ServerAddress, IDirectNetwork> OpenNetwork);
