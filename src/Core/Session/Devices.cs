@@ -35,3 +35,11 @@ public interface IInput
     /// <summary>Lets go of everything that <see cref="Do"/> pressed.</summary>
     void ReleaseAll();
 }
+
+public interface IClipboard
+{
+    /// <summary>New text was copied, by the user or by <see cref="Set"/>. Can come from any thread.</summary>
+    event Action<string>? Copied;
+
+    void Set(string text);
+}

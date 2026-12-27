@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.IO;
 using DeskFerry.Core;
 using DeskFerry.Core.Client;
+using DeskFerry.Core.Files;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using DeskFerry.Core.Session;
@@ -53,6 +54,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private volatile SecureSession? _secure;
     private volatile HostSide? _host;
     private volatile RemoteViewModel? _remote;
+    private volatile FileTransfers? _files;
+    private volatile ClipboardShare? _clipboard;
     private DateTimeOffset _openedAt;
     private SessionMode _sessionMode;
     private DeviceId _me;
@@ -167,12 +170,14 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 return;
             Changed(nameof(IsControlMode));
             Changed(nameof(IsViewMode));
+            Changed(nameof(IsFilesMode));
             Changed(nameof(IsChatMode));
         }
     } = SessionMode.RemoteControl;
 
     public bool IsControlMode { get => Mode == SessionMode.RemoteControl; set { if (value) Mode = SessionMode.RemoteControl; } }
     public bool IsViewMode { get => Mode == SessionMode.ViewOnly; set { if (value) Mode = SessionMode.ViewOnly; } }
+    public bool IsFilesMode { get => Mode == SessionMode.FilesOnly; set { if (value) Mode = SessionMode.FilesOnly; } }
     public bool IsChatMode { get => Mode == SessionMode.ChatOnly; set { if (value) Mode = SessionMode.ChatOnly; } }
 
     // The request on the screen of the host
@@ -185,7 +190,13 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public int SecondsLeft { get => field; private set => Set(ref field, value); }
     public bool WantsControl { get => field; private set => Set(ref field, value); }
     public bool WantsScreen { get => field; private set => Set(ref field, value); }
+    public bool WantsFiles { get => field; private set => Set(ref field, value); }
     public bool AllowControl { get => field; set => Set(ref field, value); }
+    public bool AllowClipboard { get => field; set => Set(ref field, value); }
+    public bool AllowFiles { get => field; set => Set(ref field, value); }
+
+    /// <summary>Lets them look through all folders. Copying a file still needs a yes each time.</summary>
+    public bool AllowBrowse { get => field; set => Set(ref field, value); }
     public bool AllowChat { get => field; set => Set(ref field, value); }
 
     // Session
@@ -208,7 +219,16 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>The host can take the mouse and keyboard back, and give them again.</summary>
     public bool PeerHasControl => _host?.Allowed.HasFlag(Permissions.Control) == true;
     public bool CanGiveControl => _host is not null && _sessionMode == SessionMode.RemoteControl;
-    public bool CanChat => _host?.Allowed.HasFlag(Permissions.Chat) ?? _remote?.CanChat ?? false;
+    public bool CanChat => Has(Permissions.Chat);
+    public bool CanSendFiles => Has(Permissions.Files);
+    public bool CanBrowse => !IsHost && Has(Permissions.Browse);
+
+    /// <summary>While a session is open.</summary>
+    public FilesViewModel? Files { get => field; private set => Set(ref field, value); }
+
+    public IReadOnlyList<PastSession> History => _history.All;
+
+    private bool Has(Permissions permission) => (_host?.Allowed ?? _remote?.Allowed ?? Permissions.None).HasFlag(permission);
 
     /// <summary>True if the other PC connects to this one.</summary>
     public bool IsHost { get => field; private set => Set(ref field, value); }
@@ -386,6 +406,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         Changed(nameof(PeerHasControl));
         Changed(nameof(CanGiveControl));
         Changed(nameof(CanChat));
+        Changed(nameof(CanSendFiles));
+        Changed(nameof(CanBrowse));
     }
 
     public async ValueTask DisposeAsync()
@@ -405,14 +427,24 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     private void BecomeIdle(string notice)
     {
         if (Stage == Stage.InSession)
+        {
             _history.Add(new PastSession(_openedAt, DateTimeOffset.Now - _openedAt, PeerId, AskedName, IsHost, _sessionMode));
+            Changed(nameof(History));
+        }
+
         _secure?.Close();
         _secure = null;
         if (_host is { } host)
             _ = host.DisposeAsync().AsTask(); // stops the screen and lets go of all keys
+        if (_files is { } files)
+            _ = files.DisposeAsync().AsTask(); // removes half files
+        _clipboard?.Dispose();
         _host = null;
         _remote = null;
+        _files = null;
+        _clipboard = null;
         Remote = null;
+        Files = null;
         ShowPermissions();
         PasswordInput = "";
         PasswordError = "";
@@ -513,6 +545,11 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
                 if (secure == _secure && Stage == Stage.InSession && CanChat)
                     AddLine(new ChatLine(chat.Text.Length > MaxMessage ? chat.Text[..MaxMessage] : chat.Text, IsMine: false));
             });
+        else if (message is ClipboardPart copied)
+            await (_clipboard?.HandleAsync(copied) ?? Task.CompletedTask);
+        else if (message is FileOffer or FileAnswer or FilePart or FileEnd or FileResult or FileCancel or FileProgress
+                 or ListFolder or FolderListing or GetFile or GetFileRefused)
+            await (_files?.HandleAsync(message) ?? Task.CompletedTask);
         else if (message is not null)
             await (_host?.HandleAsync(message) ?? _remote?.HandleAsync(message) ?? Task.CompletedTask);
     }
@@ -527,9 +564,18 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         Notice = "";
         _openedAt = DateTimeOffset.Now;
         ValueTask<bool> SendAsync(SessionMessage message) => secure.SendAsync(message.Encode());
+        var files = new FileTransfers(_devices.ReceiveFolder, SendAsync, () => Has(Permissions.Files), canBrowse: () => IsHost && Has(Permissions.Browse));
+        _files = files;
+        Files = new FilesViewModel(files, _onUi);
+        _clipboard = new ClipboardShare(_devices.Clipboard, SendAsync, () => Has(Permissions.Clipboard));
         if (IsHost)
         {
-            var allowed = Permissions.Screen | (AllowControl ? Permissions.Control : 0) | (AllowChat ? Permissions.Chat : 0);
+            var allowed = Permissions.Screen
+                | (AllowControl ? Permissions.Control : 0)
+                | (AllowClipboard ? Permissions.Clipboard : 0)
+                | (AllowFiles ? Permissions.Files : 0)
+                | (AllowFiles && AllowBrowse ? Permissions.Browse : 0)
+                | (AllowChat ? Permissions.Chat : 0);
             var host = new HostSide(_sessionMode, allowed, _devices.OpenScreen, _devices.Codec, _devices.Input, SendAsync);
             _host = host;
             _ = host.StartAsync();
@@ -663,7 +709,11 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         var limit = incoming.Mode.Limit();
         WantsScreen = limit.HasFlag(Permissions.Screen);
         WantsControl = limit.HasFlag(Permissions.Control);
+        WantsFiles = limit.HasFlag(Permissions.Files);
         AllowControl = WantsControl;
+        AllowClipboard = limit.HasFlag(Permissions.Clipboard);
+        AllowFiles = WantsFiles;
+        AllowBrowse = false;
         AllowChat = true;
         AskedText = incoming.Mode switch
         {

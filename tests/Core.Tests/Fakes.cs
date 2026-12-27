@@ -53,3 +53,18 @@ internal sealed class FakeInput : IInput
     public void Do(SessionMessage input, MonitorInfo? monitor) => Done.Add(input);
     public void ReleaseAll() => Released++;
 }
+
+internal sealed class FakeClipboard : IClipboard
+{
+    public string? Text { get; private set; }
+    public event Action<string>? Copied;
+
+    /// <summary>The user copies something. Windows also reports what programs copy, so setting does the same.</summary>
+    public void Copy(string text)
+    {
+        Text = text;
+        Copied?.Invoke(text);
+    }
+
+    public void Set(string text) => Copy(text);
+}

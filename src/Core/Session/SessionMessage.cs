@@ -85,6 +85,18 @@ public abstract record SessionMessage
             MouseWheel.Kind => new MouseWheel((short)r.U16(), r.YesNo()),
             Key.Kind => new Key(r.U16(), r.U16(), r.YesNo(), r.YesNo()),
             ReleaseAll.Kind => new ReleaseAll(),
+            ClipboardPart.Kind => new ClipboardPart(r.YesNo(), r.Rest()),
+            FileOffer.Kind => new FileOffer(r.U32(), r.Size(), r.U32(), r.ShortText(), r.Text(FileOffer.MaxPath)),
+            FileAnswer.Kind => new FileAnswer(r.U32(), r.YesNo()),
+            FilePart.Kind => new FilePart(r.U32(), r.Rest()),
+            FileEnd.Kind => new FileEnd(r.U32(), r.Bytes(FileEnd.HashSize)),
+            FileResult.Kind => new FileResult(r.U32(), r.YesNo()),
+            FileCancel.Kind => new FileCancel(r.U32(), r.YesNo()),
+            FileProgress.Kind => new FileProgress(r.U32(), r.Size()),
+            ListFolder.Kind => new ListFolder(r.U32(), r.Text(FileOffer.MaxPath)),
+            FolderListing.Kind => FolderListing.Read(ref r),
+            GetFile.Kind => new GetFile(r.U32(), r.Text(FileOffer.MaxPath)),
+            GetFileRefused.Kind => new GetFileRefused(r.U32()),
             _ => null,
         };
         if (message is not null)

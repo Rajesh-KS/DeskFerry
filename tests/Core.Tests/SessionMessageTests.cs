@@ -1,3 +1,4 @@
+using DeskFerry.Core.Files;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Session;
 using Xunit;
@@ -24,6 +25,17 @@ public class SessionMessageTests
         (new MouseWheel(-120, false), "16FF8800"),
         (new Key(0x1E, 0x41, false, true), "17001E00410001"),
         (new ReleaseAll(), "18"),
+        (new ClipboardPart(true, [0x41]), "1E0141"),
+        (new FileOffer(3, 258, 9, "a.b", "C:"), "28" + "00000003" + "0000000000000102" + "00000009" + "0003" + "612E62" + "433A"),
+        (new FileAnswer(3, true), "290000000301"),
+        (new FilePart(3, [1, 2]), "2A000000030102"),
+        (new FileEnd(3, new byte[32]), "2B00000003" + new string('0', 64)),
+        (new FileResult(3, true), "2C0000000301"),
+        (new FileCancel(3, true), "2D0000000301"),
+        (new FileProgress(3, 258), "2E00000003" + "0000000000000102"),
+        (new ListFolder(4, "C:"), "3200000004433A"),
+        (new FolderListing(4, FolderStatus.Ok, true, [new FolderEntry("x", true, 0, 5)]), "3300000004" + "0101" + "01" + "0000000000000000" + "0000000000000005" + "0001" + "78"),
+        (new GetFile(5, "C:"), "3400000005433A"),
     ];
 
     [Fact]
@@ -55,6 +67,10 @@ public class SessionMessageTests
     [InlineData("0E02")]
     [InlineData("150901")]
     [InlineData("1800")]
+    [InlineData("28" + "00000003" + "8000000000000000" + "00000000" + "0000")] // negative size
+    [InlineData("28" + "00000003" + "0000000000000102" + "00000000" + "0009" + "61")] // name is shorter
+    [InlineData("2B0000000300")]
+    [InlineData("3300000004" + "0101" + "01")]
     public void Refuses_a_malformed_message(string hex)
     {
         Assert.Throws<ProtocolException>(() => SessionMessage.Decode(Convert.FromHexString(hex)));

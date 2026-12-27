@@ -42,8 +42,9 @@ public class MainViewModelTests : IAsyncLifetime
 
         public FakeScreen Screen { get; } = new();
         public FakeInput Input { get; } = new();
+        public FakeClipboard Clipboard { get; } = new();
 
-        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", () => Screen, new FakeCodec(), Input), action =>
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), Input, Clipboard), action =>
         {
             lock (_ui)
                 action();
@@ -419,6 +420,75 @@ public class MainViewModelTests : IAsyncLifetime
         await controller.App.ConnectAsync();
         await host.Until(a => a.Stage == Stage.Asked, "the next question");
         Assert.False(host.App.IsFirstTime);
+    }
+
+    [Fact]
+    public async Task A_file_goes_to_the_other_pc_after_its_user_allows_it()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.CanSendFiles, "the permission");
+        var path = _folder.File("driver.zip");
+        await File.WriteAllBytesAsync(path, new byte[700_000]);
+        controller.App.Files!.Send([path]);
+        await host.Until(a => a.Files!.Questions.Count == 1, "the question");
+        Assert.Contains("Downloads", host.App.Files!.Questions[0].AskText);
+        Assert.Equal("Waiting for them to allow", controller.App.Files!.Transfers[0].StatusText);
+
+        host.App.Files!.Questions[0].AllowCommand.Execute(null);
+        await controller.Until(a => a.Files!.Transfers[0].StatusText == "Sent", "the end of the transfer");
+        await host.Until(a => a.Files!.Transfers[0].HasFile, "the file");
+        Assert.Empty(host.App.Files!.Questions);
+        Assert.Equal(700_000, new FileInfo(host.App.Files!.Transfers[0].SavedAs!).Length);
+
+        await host.App.DisconnectAsync();
+        Assert.Null(host.App.Files);
+    }
+
+    [Fact]
+    public async Task Copied_text_is_shared_only_during_the_session()
+    {
+        var (controller, host) = await InSession();
+        await controller.Until(a => a.Remote!.Allowed.HasFlag(Permissions.Clipboard), "the permission");
+        controller.Clipboard.Copy("from controller");
+        await host.Until(_ => host.Clipboard.Text == "from controller", "the text on the host");
+        host.Clipboard.Copy("from host");
+        await controller.Until(_ => controller.Clipboard.Text == "from host", "the text on the controller");
+
+        await controller.App.DisconnectAsync();
+        await host.Until(a => a.Stage == Stage.Idle, "the end");
+        host.Clipboard.Copy("later");
+        await Task.Delay(300);
+        Assert.Equal("from host", controller.Clipboard.Text);
+    }
+
+    [Fact]
+    public async Task Folders_are_closed_unless_the_host_opens_them()
+    {
+        var (controller, host) = await InSession(SessionMode.FilesOnly);
+        await controller.Until(a => a.CanSendFiles, "the permission");
+        Assert.False(controller.App.CanBrowse);
+        Assert.Equal(0, host.Screen.Captures);
+        await controller.App.Files!.OpenAsync("");
+        await controller.Until(a => a.Files!.BrowseNotice.Contains("cannot be opened"), "the refusal");
+    }
+
+    [Fact]
+    public async Task With_permission_the_folders_can_be_seen()
+    {
+        var (controller, _) = await InSession(SessionMode.FilesOnly, a => a.AllowBrowse = true);
+        await controller.Until(a => a.CanBrowse, "the permission");
+        await controller.App.Files!.OpenAsync("");
+        await controller.Until(a => a.Files!.Items.Count > 0, "the drives");
+        Assert.True(controller.App.Files!.Items.All(i => i.IsFolder));
+    }
+
+    [Theory]
+    [InlineData(@"C:\Users\me", @"C:\Users")]
+    [InlineData(@"C:\Users", @"C:\")]
+    [InlineData(@"C:\", "")]
+    public void The_folder_above_is_found(string path, string parent)
+    {
+        Assert.Equal(parent, FilesViewModel.Parent(path));
     }
 
     [Fact]

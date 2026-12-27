@@ -147,7 +147,7 @@ public class ScreenTests
     private static OpenApp Open(string folder)
     {
         var dispatcher = Dispatcher.CurrentDispatcher;
-        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", () => new GdiScreen(), new JpegCodec(), new FakeInput()), a => dispatcher.InvokeAsync(a).Task);
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", Path.Combine(folder, "received"), () => new GdiScreen(), new JpegCodec(), new FakeInput(), new FakeClipboard()), a => dispatcher.InvokeAsync(a).Task);
         var window = new MainWindow(model)
         {
             WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,

@@ -34,6 +34,7 @@ public sealed class RemoteViewModel : Observable
     public Command NextMonitorCommand { get; }
     public Command FitCommand { get; }
 
+    public Permissions Allowed => _side.Allowed;
     public bool CanSee => _side.Allowed.HasFlag(Permissions.Screen);
     public bool CanControl => _side.Allowed.HasFlag(Permissions.Control);
     public bool CanChat => _side.Allowed.HasFlag(Permissions.Chat);

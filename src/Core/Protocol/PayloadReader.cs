@@ -24,6 +24,18 @@ internal ref struct PayloadReader(byte[] payload)
     public byte U8() => Bytes(1)[0];
     public int I32() => BinaryPrimitives.ReadInt32BigEndian(Bytes(4));
 
+    /// <summary>A size or time: never negative.</summary>
+    public long Size()
+    {
+        var value = BinaryPrimitives.ReadInt64BigEndian(Bytes(8));
+        return value >= 0 ? value : throw new ProtocolException("A negative size.");
+    }
+
+    public readonly bool IsAtEnd => _left.IsEmpty;
+
+    /// <summary>Text with its length in front.</summary>
+    public string ShortText() => Encoding.UTF8.GetString(Bytes(U16()));
+
     /// <summary>The rest of the message as UTF-8 text.</summary>
     public string Text(int maxBytes) => _left.Length <= maxBytes
         ? Encoding.UTF8.GetString(Rest())
@@ -61,6 +73,19 @@ internal ref struct PayloadReader(byte[] payload)
         var bytes = new byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(bytes, value);
         return bytes;
+    }
+
+    public static byte[] Size(long value)
+    {
+        var bytes = new byte[8];
+        BinaryPrimitives.WriteInt64BigEndian(bytes, value);
+        return bytes;
+    }
+
+    public static byte[] ShortText(string text, int maxBytes = 1000)
+    {
+        var bytes = Text(text, maxBytes);
+        return [.. U16(bytes.Length), .. bytes];
     }
 
     /// <summary>UTF-8, cut at a whole character if it is too long.</summary>
