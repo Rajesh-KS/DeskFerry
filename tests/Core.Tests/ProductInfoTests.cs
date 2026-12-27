@@ -12,8 +12,8 @@ public class ProductInfoTests
     }
 
     [Fact]
-    public void Protocol_version_is_1()
+    public void Protocol_version_is_2()
     {
-        Assert.Equal(1, ProductInfo.ProtocolVersion);
+        Assert.Equal(2, ProductInfo.ProtocolVersion);
     }
 }

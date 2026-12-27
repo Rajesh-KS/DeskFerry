@@ -19,7 +19,7 @@ public class RogueServerTests : IDisposable
     public void Dispose() => _folder.Dispose();
 
     /// <summary>Logs the app in, sends the given messages, and returns the app's answers until it is quiet.</summary>
-    private async Task<(MainViewModel App, List<Message> Answers)> RunAgainst(params Message[] lies)
+    private async Task<(MainViewModel App, List<Message> Answers)> RunAgainst(bool userAccepts, params Message[] lies)
     {
         using var certificate = ServerCertificate.LoadOrCreate(_folder.File("rogue.pfx"));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -41,7 +41,13 @@ public class RogueServerTests : IDisposable
         await frames.ReadAsync(1024, default);
         await frames.WriteAsync(new Welcome(new DeviceId(111_111_111)).Encode(), default);
         foreach (var lie in lies)
+        {
             await frames.WriteAsync(lie.Encode(), default);
+            if (lie is not Incoming || !userAccepts)
+                continue;
+            await Wait.Until(() => Task.FromResult(app.Stage == Stage.Asked), "the question");
+            await app.AcceptAsync();
+        }
 
         var answers = new List<Message>();
         using var quiet = new CancellationTokenSource(TimeSpan.FromSeconds(1));
@@ -62,7 +68,7 @@ public class RogueServerTests : IDisposable
     [Fact]
     public async Task A_session_that_the_user_did_not_accept_is_refused()
     {
-        var (app, answers) = await RunAgainst(
+        var (app, answers) = await RunAgainst(userAccepts: false,
             new Incoming(5, Stranger),
             new SessionStarted(5, Stranger, SessionRole.Host),
             new Data(5, [65]));
@@ -73,10 +79,22 @@ public class RogueServerTests : IDisposable
     [Fact]
     public async Task A_session_out_of_nowhere_is_refused()
     {
-        var (app, answers) = await RunAgainst(
+        var (app, answers) = await RunAgainst(userAccepts: false,
             new SessionStarted(6, Stranger, SessionRole.Controller),
             new Data(6, [65]));
         Assert.Empty(app.Messages);
         Assert.Equal(new EndSession(6), Assert.Single(answers));
+    }
+
+    [Fact]
+    public async Task Text_that_is_not_encrypted_is_never_shown()
+    {
+        var (app, answers) = await RunAgainst(userAccepts: true,
+            new Incoming(5, Stranger),
+            new SessionStarted(5, Stranger, SessionRole.Host),
+            new Data(5, [1, 65]));
+        Assert.Empty(app.Messages);
+        Assert.Equal(new EndSession(5), answers[^1]);
+        Assert.Contains("changed or lost", app.Notice);
     }
 }

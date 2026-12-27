@@ -19,6 +19,11 @@ public enum Stage
 
     /// <summary>Someone wants to connect to this PC.</summary>
     Asked,
+
+    /// <summary>The host said yes. Nothing is sent or shown until the password is right.</summary>
+    Verifying,
+
+    /// <summary>The password was right. Data is encrypted from PC to PC.</summary>
     InSession,
 }
 
@@ -33,20 +38,29 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     public const int MaxMessage = 2000;
     private const int MaxLines = 500;
 
+    /// <summary>First byte of the decrypted data. Documented in docs/protocol.md.</summary>
+    private const byte ChatText = 1;
+
     private readonly DeviceKey _key;
     private readonly AppSettings _settings;
     private readonly Func<Action, Task> _onUi;
+    private readonly TimeSpan _passwordTime;
+    private readonly PasswordGuard _guard = new(TimeProvider.System);
     private readonly Command[] _commands;
 
     private ServerClient? _client;
     private CancellationTokenSource _stop = new();
     private Task _running = Task.CompletedTask;
     private Task _restarting = Task.CompletedTask;
-    private uint _session;
+    private volatile uint _session;
+    private volatile SecureSession? _secure;
+    private DeviceId _me;
+    private DeviceId _peer;
     private bool _accepted;
 
-    public MainViewModel(DeviceKey key, AppSettings settings, Func<Action, Task> onUi)
+    public MainViewModel(DeviceKey key, AppSettings settings, Func<Action, Task> onUi, TimeSpan? passwordTime = null)
     {
+        _passwordTime = passwordTime ?? TimeSpan.FromMinutes(5);
         _key = key;
         _settings = settings;
         _onUi = onUi;
@@ -59,9 +73,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             ConnectCommand = new Command(ConnectAsync, () => CanConnect && DeviceId.TryParse(PartnerId, out _)),
             AcceptCommand = new Command(AcceptAsync, () => Stage == Stage.Asked),
             DeclineCommand = new Command(DeclineAsync, () => Stage == Stage.Asked),
-            DisconnectCommand = new Command(DisconnectAsync, () => Stage is Stage.Calling or Stage.InSession),
+            NewPasswordCommand = new Command(NewPassword),
+            HidePasswordCommand = new Command(HidePassword),
+            EnterPasswordCommand = new Command(EnterPasswordAsync, () => CanEnterPassword && !string.IsNullOrWhiteSpace(PasswordInput)),
+            DisconnectCommand = new Command(DisconnectAsync, () => Stage is Stage.Calling or Stage.Verifying or Stage.InSession),
             SendCommand = new Command(SendAsync, () => Stage == Stage.InSession && Draft.Trim().Length is > 0 and <= MaxMessage),
         ];
+        _guard.Changed += () => _ = _onUi(() =>
+        {
+            Changed(nameof(Password));
+            Changed(nameof(ShownPassword));
+        });
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -73,6 +95,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     public Command ConnectCommand { get; }
     public Command AcceptCommand { get; }
     public Command DeclineCommand { get; }
+    public Command NewPasswordCommand { get; }
+    public Command HidePasswordCommand { get; }
+    public Command EnterPasswordCommand { get; }
     public Command DisconnectCommand { get; }
     public Command SendCommand { get; }
 
@@ -105,6 +130,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public string MyId { get => field; private set => Set(ref field, value); } = "--- --- ---";
 
+    /// <summary>The one-time password. Whoever this PC accepts must type it.</summary>
+    public string Password => OneTimePassword.Format(_guard.Password);
+    public string ShownPassword => IsPasswordHidden ? "•••• ••••" : Password;
+    public bool IsPasswordHidden { get => field; private set => Set(ref field, value); }
+    public string IdAndPassword => $"DeskFerry ID: {MyId}\nPassword: {Password}";
+
     // The other PC
 
     public string PartnerId
@@ -127,6 +158,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
 
     public Stage Stage { get => field; private set => Set(ref field, value); }
     public string PeerId { get => field; private set => Set(ref field, value); } = "";
+
+    /// <summary>True if the other PC connects to this one.</summary>
+    public bool IsHost { get => field; private set => Set(ref field, value); }
+
+    public string PasswordInput { get => field; set => Set(ref field, value); } = "";
+    public string PasswordError { get => field; private set => Set(ref field, value); } = "";
+    public bool IsCheckingPassword { get => field; private set => Set(ref field, value); }
+    private bool CanEnterPassword => Stage == Stage.Verifying && !IsHost && !IsCheckingPassword;
+
     public ObservableCollection<ChatLine> Messages { get; } = [];
     public string Draft { get => field; set => Set(ref field, value); } = "";
 
@@ -202,6 +242,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             return;
         _session = 0;
         Notice = "";
+        _peer = id;
         PeerId = id.ToString();
         Stage = Stage.Calling;
         await _client.SendAsync(new Connect(id)); // if the link is gone, the link event resets the stage
@@ -223,16 +264,45 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         return SendAsync(new Answer(_session, false));
     }
 
+    /// <summary>Also lifts a block after wrong passwords.</summary>
+    private Task NewPassword()
+    {
+        _guard.Renew();
+        return Task.CompletedTask;
+    }
+
+    private Task HidePassword()
+    {
+        IsPasswordHidden = !IsPasswordHidden;
+        Changed(nameof(ShownPassword));
+        return Task.CompletedTask;
+    }
+
+    public async Task EnterPasswordAsync()
+    {
+        if (!CanEnterPassword || _secure is not { } secure)
+            return;
+        if (!OneTimePassword.TryRead(PasswordInput, out var password))
+        {
+            PasswordError = "The password has 8 letters and numbers. 0, O, 1 and I are never used.";
+            return;
+        }
+
+        PasswordError = "";
+        IsCheckingPassword = true;
+        await Task.Run(() => secure.TryPasswordAsync(password)); // a moment of heavy mathematics
+    }
+
     /// <summary>Ends the session, or cancels the request if the other PC has not answered yet.</summary>
     public async Task DisconnectAsync()
     {
-        if (Stage is not (Stage.Calling or Stage.InSession))
+        if (Stage is not (Stage.Calling or Stage.Verifying or Stage.InSession))
             return;
-        Notice = Stage == Stage.InSession ? "The session has ended." : "";
         Cancelled = _session == 0;
-        Stage = Stage.Idle;
-        if (!Cancelled)
-            await SendAsync(new EndSession(_session));
+        if (Cancelled)
+            BecomeIdle("");
+        else
+            await EndAsync(Stage == Stage.Calling ? "" : "The session has ended.");
     }
 
     public async Task SendAsync()
@@ -242,13 +312,33 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             return;
         Draft = "";
         AddLine(new ChatLine(text, IsMine: true));
-        await SendAsync(new Data(_session, Encoding.UTF8.GetBytes(text)));
+        if (_secure is { } secure)
+            await secure.SendAsync([ChatText, .. Encoding.UTF8.GetBytes(text)]);
     }
 
     public async ValueTask DisposeAsync()
     {
         await _stop.CancelAsync();
         await _running;
+    }
+
+    private async Task EndAsync(string notice)
+    {
+        var session = _session;
+        BecomeIdle(notice);
+        await SendAsync(new EndSession(session));
+    }
+
+    /// <summary>Every way out of a session goes through here.</summary>
+    private void BecomeIdle(string notice)
+    {
+        _secure?.Close();
+        _secure = null;
+        PasswordInput = "";
+        PasswordError = "";
+        IsCheckingPassword = false;
+        Notice = notice;
+        Stage = Stage.Idle;
     }
 
     private async Task SendAsync(Message message)
@@ -273,7 +363,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         }
 
         _stop = new CancellationTokenSource();
-        _client = new ServerClient(address, _key, e => _onUi(() => Handle(e)));
+        _client = new ServerClient(address, _key, ReceiveAsync);
         _running = RunAsync(_client, _stop.Token);
     }
 
@@ -281,7 +371,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         try
         {
-            await client.RunAsync(stop);
+            await Task.Run(() => client.RunAsync(stop), CancellationToken.None); // keep the network off the UI thread
         }
         catch (Exception e) when (!stop.IsCancellationRequested)
         {
@@ -291,6 +381,66 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 SetLink(new LinkChanged(LinkState.Stopped));
                 Notice = $"Unexpected error: {e.Message}";
             });
+        }
+    }
+
+    /// <summary>Events arrive one at a time. Decryption happens here, before the UI thread is used.</summary>
+    private async Task ReceiveAsync(ClientEvent e)
+    {
+        if (e is not Received { Message: Data data })
+        {
+            await _onUi(() => Handle(e));
+            return;
+        }
+
+        if (_secure is not { } secure || data.Session != _session)
+            return;
+        try
+        {
+            if (await secure.ReceiveAsync(data.Bytes) is { } result)
+                await _onUi(() => Handle(secure, result));
+        }
+        catch (TamperedException)
+        {
+            await _onUi(() =>
+            {
+                if (secure == _secure)
+                    _ = EndAsync("The session was closed because data was changed or lost on the way.");
+            });
+        }
+    }
+
+    private void Handle(SecureSession secure, SecureEvent e)
+    {
+        if (secure != _secure)
+            return;
+        switch (e)
+        {
+            case Opened:
+                Messages.Clear();
+                Draft = "";
+                PasswordInput = "";
+                IsCheckingPassword = false;
+                Notice = "";
+                Stage = Stage.InSession;
+                break;
+            case WrongPassword { TriesLeft: 0 }:
+                _ = EndAsync(IsHost
+                    ? $"{PasswordGuard.MaxTries} wrong passwords. New requests are blocked for {PasswordGuard.BlockTime.TotalMinutes} minutes. Make a new password to allow them now."
+                    : "Too many wrong passwords. The other PC refuses requests for a while.");
+                break;
+            case WrongPassword wrong when IsHost:
+                Notice = $"{PeerId} typed a wrong password. {wrong.TriesLeft} tries left.";
+                break;
+            case WrongPassword wrong:
+                IsCheckingPassword = false;
+                PasswordInput = "";
+                PasswordError = $"Wrong password. {wrong.TriesLeft} tries left.";
+                break;
+            case Plain { Bytes: [ChatText, .. var bytes] }:
+                var text = Encoding.UTF8.GetString(bytes);
+                AddLine(new ChatLine(text.Length > MaxMessage ? text[..MaxMessage] : text, IsMine: false));
+                break;
         }
     }
 
@@ -312,12 +462,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 Cancelled = false;
                 if (Stage != Stage.Calling)
                     break;
-                Stage = Stage.Idle;
-                Notice = Explain(failed);
+                BecomeIdle(Explain(failed));
+                break;
+            case Received { Message: Incoming incoming } when _guard.IsBlocked:
+                Notice = $"Refused a request from {incoming.Controller}: requests are blocked after {PasswordGuard.MaxTries} wrong passwords. Make a new password to allow them now.";
+                _ = SendAsync(new Answer(incoming.Session, false));
                 break;
             case Received { Message: Incoming incoming }:
                 _session = incoming.Session;
                 _accepted = false;
+                _peer = incoming.Controller;
                 PeerId = incoming.Controller.ToString();
                 Notice = "";
                 Stage = Stage.Asked;
@@ -328,37 +482,54 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 _ = SendAsync(new EndSession(started.Session));
                 break;
             case Received { Message: SessionStarted }:
-                Messages.Clear();
-                Draft = "";
-                Notice = "";
-                Stage = Stage.InSession;
+                StartPasswordCheck();
                 break;
             case Received { Message: SessionEnded ended } when ended.Session == _session:
                 if (Stage != Stage.Idle)
-                    Notice = Explain(ended);
+                    BecomeIdle(Explain(ended));
                 _session = 0;
-                Stage = Stage.Idle;
-                break;
-            case Received { Message: Data data } when data.Session == _session && Stage == Stage.InSession:
-                var text = Encoding.UTF8.GetString(data.Bytes);
-                AddLine(new ChatLine(text.Length > MaxMessage ? text[..MaxMessage] : text, IsMine: false));
                 break;
         }
+    }
+
+    private void StartPasswordCheck()
+    {
+        // Both sides use what they know themselves, so a lie of the server makes the check fail.
+        IsHost = Stage == Stage.Asked;
+        var session = _session;
+        ValueTask<bool> Carry(byte[] bytes) => _client!.SendAsync(new Data(session, bytes));
+        var secure = IsHost
+            ? SecureSession.ForHost(new SessionContext(session, Controller: _peer, Host: _me), _guard, Carry)
+            : SecureSession.ForController(new SessionContext(session, Controller: _me, Host: _peer), Carry);
+        _secure = secure;
+        Notice = "";
+        Stage = Stage.Verifying;
+        _ = EndIfNoPasswordAsync(secure);
+    }
+
+    private async Task EndIfNoPasswordAsync(SecureSession secure)
+    {
+        await Task.Delay(_passwordTime);
+        await _onUi(() =>
+        {
+            if (secure == _secure && Stage == Stage.Verifying)
+                _ = EndAsync("The password was not entered in time.");
+        });
     }
 
     private void SetLink(LinkChanged link)
     {
         if (link.State != LinkState.Online && Stage != Stage.Idle)
-        {
-            Stage = Stage.Idle;
-            Notice = "The connection to the server was lost.";
-        }
+            BecomeIdle("The connection to the server was lost.");
 
         if (link.State != LinkState.Online)
             Cancelled = false;
         _link = link;
         if (link.Id is { } id)
+        {
+            _me = id;
             MyId = id.ToString();
+        }
         else
             PartnerStatus = "";
         Changed(nameof(IsOnline));

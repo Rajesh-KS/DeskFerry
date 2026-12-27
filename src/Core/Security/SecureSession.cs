@@ -54,7 +54,9 @@ public sealed class SecureSession
     /// <summary>Controller only. The answer comes as <see cref="Opened"/> or <see cref="WrongPassword"/>.</summary>
     public async Task TryPasswordAsync(string password)
     {
-        if (_guard is not null || _handshake is not null || _cipher is not null || _over)
+        if (_over)
+            return;
+        if (_guard is not null || _handshake is not null || _cipher is not null)
             throw new InvalidOperationException("Not waiting for a password.");
         var handshake = new PasswordHandshake(SessionRole.Controller, _context, password);
         var first = handshake.First();

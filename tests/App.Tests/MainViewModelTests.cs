@@ -32,28 +32,32 @@ public class MainViewModelTests : IAsyncLifetime
 
     private string ServerCode => $"127.0.0.1:{_server.Port}#{_server.Fingerprint}";
 
-    private sealed class Pc(string folder)
+    private sealed class Pc(string folder, TimeSpan? passwordTime = null)
     {
-        public MainViewModel App { get; } = new(DeviceKey.Create(), new AppSettings(folder), action =>
+        private readonly Lock _ui = new();
+        private MainViewModel? _app;
+
+        public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), action =>
         {
-            action();
+            lock (_ui)
+                action();
             return Task.CompletedTask;
-        });
+        }, passwordTime);
 
         public Task Until(Func<MainViewModel, bool> condition, string what) =>
             Wait.Until(() => Task.FromResult(condition(App)), what);
     }
 
-    private Pc NewPc()
+    private Pc NewPc(TimeSpan? passwordTime = null)
     {
-        var pc = new Pc(_folder.File($"pc{_pcs.Count}"));
+        var pc = new Pc(_folder.File($"pc{_pcs.Count}"), passwordTime);
         _pcs.Add(pc);
         return pc;
     }
 
-    private async Task<Pc> OnlinePc()
+    private async Task<Pc> OnlinePc(TimeSpan? passwordTime = null)
     {
-        var pc = NewPc();
+        var pc = NewPc(passwordTime);
         await pc.App.StartAsync();
         pc.App.ServerCode = ServerCode;
         await pc.App.SaveServerAsync();
@@ -61,10 +65,10 @@ public class MainViewModelTests : IAsyncLifetime
         return pc;
     }
 
-    private async Task<(Pc Controller, Pc Host)> Calling()
+    private async Task<(Pc Controller, Pc Host)> Calling(TimeSpan? hostPasswordTime = null)
     {
         var controller = await OnlinePc();
-        var host = await OnlinePc();
+        var host = await OnlinePc(hostPasswordTime);
         controller.App.PartnerId = host.App.MyId;
         await controller.App.ConnectAsync();
         await host.Until(a => a.Stage == Stage.Asked, "the question");
@@ -72,10 +76,26 @@ public class MainViewModelTests : IAsyncLifetime
         return (controller, host);
     }
 
+    private async Task<(Pc Controller, Pc Host)> Accepted(TimeSpan? hostPasswordTime = null)
+    {
+        var (controller, host) = await Calling(hostPasswordTime);
+        await host.App.AcceptAsync();
+        await host.Until(a => a.Stage == Stage.Verifying, "the host to wait for the password");
+        await controller.Until(a => a.Stage == Stage.Verifying, "the question for the password");
+        return (controller, host);
+    }
+
+    private static async Task Enter(Pc controller, string password)
+    {
+        controller.App.PasswordInput = password;
+        await controller.App.EnterPasswordAsync();
+        await controller.Until(a => !a.IsCheckingPassword, "the end of the password check");
+    }
+
     private async Task<(Pc Controller, Pc Host)> InSession()
     {
-        var (controller, host) = await Calling();
-        await host.App.AcceptAsync();
+        var (controller, host) = await Accepted();
+        await Enter(controller, host.App.Password);
         await host.Until(a => a.Stage == Stage.InSession, "session on the host");
         await controller.Until(a => a.Stage == Stage.InSession, "session on the controller");
         return (controller, host);
@@ -149,6 +169,106 @@ public class MainViewModelTests : IAsyncLifetime
         await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
         await host.Until(a => a.Stage == Stage.Idle, "the end on the host");
         Assert.Equal("The session has ended.", controller.App.Notice);
+    }
+
+    [Fact]
+    public async Task Without_the_password_nothing_can_be_sent()
+    {
+        var (controller, host) = await Accepted();
+        Assert.True(host.App.IsHost);
+        Assert.False(controller.App.IsHost);
+        foreach (var pc in new[] { controller, host })
+        {
+            pc.App.Draft = "too early";
+            Assert.False(pc.App.SendCommand.CanExecute(null));
+            await pc.App.SendAsync();
+            Assert.Empty(pc.App.Messages);
+        }
+    }
+
+    [Fact]
+    public async Task The_password_can_be_typed_loosely_and_works_only_once()
+    {
+        var (controller, host) = await Accepted();
+        var password = host.App.Password;
+        Assert.Matches("^[2-9A-Z]{4} [2-9A-Z]{4}$", password);
+        await Enter(controller, " " + password.ToLowerInvariant().Replace(" ", "-"));
+        await controller.Until(a => a.Stage == Stage.InSession, "the session");
+        Assert.NotEqual(password, host.App.Password);
+        Assert.Equal("", controller.App.PasswordInput);
+    }
+
+    [Fact]
+    public async Task A_typing_mistake_does_not_use_up_a_try()
+    {
+        var (controller, host) = await Accepted();
+        await Enter(controller, "K7M4 X2Q0");
+        Assert.Contains("never used", controller.App.PasswordError);
+        await Enter(controller, "WRXN GPWD");
+        Assert.Equal("Wrong password. 4 tries left.", controller.App.PasswordError);
+        await host.Until(a => a.Notice.Contains("4 tries left"), "the warning on the host");
+
+        await Enter(controller, host.App.Password);
+        await controller.Until(a => a.Stage == Stage.InSession, "the session");
+        Assert.Equal("", controller.App.PasswordError);
+    }
+
+    [Fact]
+    public async Task Five_wrong_passwords_end_the_session_and_block_new_requests()
+    {
+        var (controller, host) = await Accepted();
+        for (var i = 0; i < 5; i++)
+            await Enter(controller, "WRXN GPWD");
+        await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
+        await host.Until(a => a.Stage == Stage.Idle, "the end on the host");
+        Assert.Contains("wrong passwords", controller.App.Notice);
+        Assert.Contains("blocked", host.App.Notice);
+
+        await controller.App.ConnectAsync();
+        await controller.Until(a => a.Stage == Stage.Idle && a.Notice != "", "the refusal");
+        Assert.Contains("declined", controller.App.Notice);
+        Assert.Equal(Stage.Idle, host.App.Stage);
+        Assert.Contains("blocked", host.App.Notice);
+
+        host.App.NewPasswordCommand.Execute(null); // the owner lifts the block
+        await controller.App.ConnectAsync();
+        await host.Until(a => a.Stage == Stage.Asked, "a normal question again");
+    }
+
+    [Fact]
+    public async Task A_session_without_a_password_ends_after_a_while()
+    {
+        var (controller, host) = await Accepted(hostPasswordTime: TimeSpan.FromSeconds(1));
+        await host.Until(a => a.Stage == Stage.Idle, "the end on the host");
+        await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
+        Assert.Contains("in time", host.App.Notice);
+    }
+
+    [Fact]
+    public async Task The_time_limit_does_not_end_a_session_that_is_open()
+    {
+        var (controller, host) = await Accepted(hostPasswordTime: TimeSpan.FromSeconds(2));
+        await Enter(controller, host.App.Password);
+        await Task.Delay(2500);
+        Assert.Equal(Stage.InSession, host.App.Stage);
+    }
+
+    [Fact]
+    public async Task The_password_can_be_hidden()
+    {
+        var pc = await OnlinePc();
+        Assert.Equal(pc.App.Password, pc.App.ShownPassword);
+        pc.App.HidePasswordCommand.Execute(null);
+        Assert.Equal("•••• ••••", pc.App.ShownPassword);
+        pc.App.HidePasswordCommand.Execute(null);
+        Assert.Equal(pc.App.Password, pc.App.ShownPassword);
+    }
+
+    [Fact]
+    public async Task Id_and_password_can_be_copied_together()
+    {
+        var pc = await OnlinePc();
+        Assert.Equal($"DeskFerry ID: {pc.App.MyId}\nPassword: {pc.App.Password}", pc.App.IdAndPassword);
     }
 
     [Fact]
