@@ -19,11 +19,13 @@ public class SessionHubTests
         _hub.Add(_third);
     }
 
+    private static void AssertReceived(FakePeer peer, params Message[] expected) => Assert.Equal(expected, peer.Received());
+
     private uint Ask()
     {
         _hub.Connect(_controller, _host.Id);
         var session = Assert.IsType<Incoming>(Assert.Single(_host.Received())).Session;
-        Assert.Equal([new ConnectPending(session, _host.Id)], _controller.Received());
+        AssertReceived(_controller, new ConnectPending(session, _host.Id));
         return session;
     }
 
@@ -31,8 +33,8 @@ public class SessionHubTests
     {
         var session = Ask();
         _hub.Answer(_host, session, accept: true);
-        Assert.Equal([new SessionStarted(session, _controller.Id, SessionRole.Host)], _host.Received());
-        Assert.Equal([new SessionStarted(session, _host.Id, SessionRole.Controller)], _controller.Received());
+        AssertReceived(_host, new SessionStarted(session, _controller.Id, SessionRole.Host));
+        AssertReceived(_controller, new SessionStarted(session, _host.Id, SessionRole.Controller));
         return session;
     }
 
@@ -84,7 +86,7 @@ public class SessionHubTests
     {
         var session = Ask();
         _hub.Answer(_host, session, accept: false);
-        Assert.Equal([new ConnectFailed(_host.Id, ConnectFailure.Declined)], _controller.Received());
+        AssertReceived(_controller, new ConnectFailed(_host.Id, ConnectFailure.Declined));
         Assert.Empty(_host.Received());
         AssertBothFree();
     }
@@ -99,8 +101,8 @@ public class SessionHubTests
 
         _time.Advance(0.2);
         _hub.ExpirePending();
-        Assert.Equal([new ConnectFailed(_host.Id, ConnectFailure.TimedOut)], _controller.Received());
-        Assert.Equal([new SessionEnded(session, EndReason.TimedOut)], _host.Received());
+        AssertReceived(_controller, new ConnectFailed(_host.Id, ConnectFailure.TimedOut));
+        AssertReceived(_host, new SessionEnded(session, EndReason.TimedOut));
 
         _hub.Answer(_host, session, accept: true); // pressed Accept a moment too late
         Assert.Null(_hub.DataTarget(_controller, session));
@@ -121,8 +123,8 @@ public class SessionHubTests
     {
         var session = Ask();
         _hub.End(_controller, session);
-        Assert.Equal([new SessionEnded(session, EndReason.Ended)], _host.Received());
-        Assert.Equal([new SessionEnded(session, EndReason.Ended)], _controller.Received());
+        AssertReceived(_host, new SessionEnded(session, EndReason.Ended));
+        AssertReceived(_controller, new SessionEnded(session, EndReason.Ended));
         AssertBothFree();
     }
 
@@ -133,8 +135,8 @@ public class SessionHubTests
     {
         var session = Join();
         _hub.End(hostEnds ? _host : _controller, session);
-        Assert.Equal([new SessionEnded(session, EndReason.Ended)], _host.Received());
-        Assert.Equal([new SessionEnded(session, EndReason.Ended)], _controller.Received());
+        AssertReceived(_host, new SessionEnded(session, EndReason.Ended));
+        AssertReceived(_controller, new SessionEnded(session, EndReason.Ended));
         Assert.Null(_hub.DataTarget(_controller, session));
         AssertBothFree();
     }
@@ -147,7 +149,7 @@ public class SessionHubTests
         var session = Join();
         var (gone, left) = hostLeaves ? (_host, _controller) : (_controller, _host);
         _hub.Remove(gone);
-        Assert.Equal([new SessionEnded(session, EndReason.ConnectionLost)], left.Received());
+        AssertReceived(left, new SessionEnded(session, EndReason.ConnectionLost));
 
         _hub.Add(gone);
         AssertBothFree();
@@ -158,7 +160,7 @@ public class SessionHubTests
     {
         Ask();
         _hub.Remove(_host);
-        Assert.Equal([new ConnectFailed(_host.Id, ConnectFailure.Offline)], _controller.Received());
+        AssertReceived(_controller, new ConnectFailed(_host.Id, ConnectFailure.Offline));
     }
 
     [Fact]
@@ -166,7 +168,7 @@ public class SessionHubTests
     {
         var session = Ask();
         _hub.Remove(_controller);
-        Assert.Equal([new SessionEnded(session, EndReason.ConnectionLost)], _host.Received());
+        AssertReceived(_host, new SessionEnded(session, EndReason.ConnectionLost));
     }
 
     [Fact]
@@ -175,10 +177,9 @@ public class SessionHubTests
         _hub.Remove(_host);
         _hub.Connect(_controller, _host.Id);
         _hub.Connect(_controller, _controller.Id);
-        Assert.Equal([
+        AssertReceived(_controller,
             new ConnectFailed(_host.Id, ConnectFailure.Offline),
-            new ConnectFailed(_controller.Id, ConnectFailure.OwnId),
-        ], _controller.Received());
+            new ConnectFailed(_controller.Id, ConnectFailure.OwnId));
     }
 
     [Fact]
@@ -188,11 +189,10 @@ public class SessionHubTests
         _hub.Connect(_third, _host.Id);
         _hub.Connect(_third, _controller.Id);
         _hub.Connect(_host, _third.Id);
-        Assert.Equal([
+        AssertReceived(_third,
             new ConnectFailed(_host.Id, ConnectFailure.Busy),
-            new ConnectFailed(_controller.Id, ConnectFailure.Busy),
-        ], _third.Received());
-        Assert.Equal([new ConnectFailed(_third.Id, ConnectFailure.Busy)], _host.Received());
+            new ConnectFailed(_controller.Id, ConnectFailure.Busy));
+        AssertReceived(_host, new ConnectFailed(_third.Id, ConnectFailure.Busy));
     }
 
     [Fact]
@@ -202,7 +202,7 @@ public class SessionHubTests
         var again = new FakePeer(_host.Id.Value);
         _hub.Add(again);
         Assert.Equal(ErrorCode.Replaced, _host.ClosedWith);
-        Assert.Equal([new SessionEnded(session, EndReason.ConnectionLost)], _controller.Received());
+        AssertReceived(_controller, new SessionEnded(session, EndReason.ConnectionLost));
 
         _hub.Remove(_host); // the old connection finishes closing after the new one is in
         Assert.True(_hub.IsOnline(again.Id));

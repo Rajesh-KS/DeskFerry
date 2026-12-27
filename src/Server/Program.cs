@@ -2,6 +2,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Threading.Channels;
 using DeskFerry.Core;
 using DeskFerry.Server;
 
@@ -17,10 +18,19 @@ if (CommandLine.Read(args, out var options) is { } mistake)
     return 2;
 }
 
+// Selecting text in a Windows console freezes everything that writes to it. The log has its own
+// task and drops old lines, so that the server keeps working meanwhile.
+var log = Channel.CreateBounded<string>(new BoundedChannelOptions(1000) { FullMode = BoundedChannelFullMode.DropOldest });
+_ = Task.Run(async () =>
+{
+    await foreach (var line in log.Reader.ReadAllAsync())
+        Console.WriteLine(line);
+});
+
 RelayServer server;
 try
 {
-    server = RelayServer.Start(options, line => Console.WriteLine($"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z {line}"));
+    server = RelayServer.Start(options, line => log.Writer.TryWrite($"{DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}Z {line}"));
 }
 catch (SocketException e)
 {

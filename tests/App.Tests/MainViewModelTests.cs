@@ -1,3 +1,4 @@
+using System.IO;
 using DeskFerry.App;
 using DeskFerry.Core.Client;
 using DeskFerry.Core.Security;
@@ -8,7 +9,7 @@ using Xunit;
 namespace DeskFerry.App.Tests;
 
 /// <summary>The app without its window, against a real server.</summary>
-public class MainViewModelTests : IAsyncDisposable
+public class MainViewModelTests : IAsyncLifetime
 {
     private readonly TempFolder _folder = new();
     private readonly RelayServer _server;
@@ -19,7 +20,9 @@ public class MainViewModelTests : IAsyncDisposable
         DataFolder = _folder.File("server"), Port = 0, ConnectionsPerMinute = 1000, NewDevicesPerHour = 1000,
     });
 
-    public async ValueTask DisposeAsync()
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         foreach (var pc in _pcs)
             await pc.App.DisposeAsync();

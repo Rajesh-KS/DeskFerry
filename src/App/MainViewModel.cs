@@ -43,6 +43,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     private Task _running = Task.CompletedTask;
     private Task _restarting = Task.CompletedTask;
     private uint _session;
+    private bool _accepted;
 
     public MainViewModel(DeviceKey key, AppSettings settings, Func<Action, Task> onUi)
     {
@@ -96,7 +97,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         { Problem: LinkProblem.NotTrusted } => "This is not the server in your server code. Check the code.",
         { Problem: LinkProblem.WrongVersion } => "The app and the server have different versions.",
         { Problem: LinkProblem.Replaced } => "DeskFerry is already open with this ID somewhere else.",
-        _ => "The server refused this PC.",
+        { Problem: LinkProblem.LoginFailed } => "The server refused this PC.",
+        _ => "Not connected.",
     };
 
     // This PC
@@ -205,7 +207,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
         await _client.SendAsync(new Connect(id)); // if the link is gone, the link event resets the stage
     }
 
-    public Task AcceptAsync() => Stage == Stage.Asked ? SendAsync(new Answer(_session, true)) : Task.CompletedTask;
+    public Task AcceptAsync()
+    {
+        if (Stage != Stage.Asked)
+            return Task.CompletedTask;
+        _accepted = true;
+        return SendAsync(new Answer(_session, true));
+    }
 
     public Task DeclineAsync()
     {
@@ -266,7 +274,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
 
         _stop = new CancellationTokenSource();
         _client = new ServerClient(address, _key, e => _onUi(() => Handle(e)));
-        _running = _client.RunAsync(_stop.Token);
+        _running = RunAsync(_client, _stop.Token);
+    }
+
+    private async Task RunAsync(ServerClient client, CancellationToken stop)
+    {
+        try
+        {
+            await client.RunAsync(stop);
+        }
+        catch (Exception e) when (!stop.IsCancellationRequested)
+        {
+            // A mistake in the app itself. Show it instead of waiting forever.
+            await _onUi(() =>
+            {
+                SetLink(new LinkChanged(LinkState.Stopped));
+                Notice = $"Unexpected error: {e.Message}";
+            });
+        }
     }
 
     private void Handle(ClientEvent e)
@@ -292,15 +317,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
                 break;
             case Received { Message: Incoming incoming }:
                 _session = incoming.Session;
+                _accepted = false;
                 PeerId = incoming.Controller.ToString();
                 Notice = "";
                 Stage = Stage.Asked;
                 break;
-            case Received { Message: SessionStarted started } when started.Session == _session:
+            // The user of this PC decides, not the server: no session without Accept or Connect.
+            case Received { Message: SessionStarted started } when started.Session != _session
+                || !(Stage == Stage.Calling || Stage == Stage.Asked && _accepted):
+                _ = SendAsync(new EndSession(started.Session));
+                break;
+            case Received { Message: SessionStarted }:
                 Messages.Clear();
                 Draft = "";
                 Notice = "";
-                PeerId = started.Peer.ToString();
                 Stage = Stage.InSession;
                 break;
             case Received { Message: SessionEnded ended } when ended.Session == _session:

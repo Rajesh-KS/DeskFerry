@@ -5,6 +5,8 @@
     <Project Path="src/Server/DeskFerry.Server.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/App.Tests/DeskFerry.App.Tests.csproj" />
     <Project Path="tests/Core.Tests/DeskFerry.Core.Tests.csproj" />
+    <Project Path="tests/Server.Tests/DeskFerry.Server.Tests.csproj" />
   </Folder>
 </Solution>

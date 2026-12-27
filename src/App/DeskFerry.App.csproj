@@ -5,6 +5,7 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>DeskFerry</AssemblyName>
     <RootNamespace>DeskFerry.App</RootNamespace>
+    <ApplicationIcon>DeskFerry.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\DeskFerry.Core.csproj" />

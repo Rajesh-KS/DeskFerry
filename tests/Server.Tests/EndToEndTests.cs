@@ -76,7 +76,7 @@ public class EndToEndTests : IDisposable
         await host.Client.SendAsync(new Answer(session, true));
         await controller.Next<SessionStarted>();
         await controller.Client.SendAsync(new Data(session, [2]));
-        Assert.Equal([2], (await host.Next<Data>()).Bytes);
+        Assert.Equal(new byte[] { 2 }, (await host.Next<Data>()).Bytes);
     }
 
     [Fact]

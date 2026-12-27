@@ -1,3 +1,4 @@
+using System.IO;
 using DeskFerry.Core;
 using DeskFerry.Core.Protocol;
 

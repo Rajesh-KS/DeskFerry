@@ -11,13 +11,25 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet test tests/Core.Tests/DeskFerry.Core.Tests.csproj -c Release
       - run: dotnet build DeskFerry.slnx -c Release
+      - run: dotnet test tests/Core.Tests/DeskFerry.Core.Tests.csproj -c Release --no-build
+      - run: dotnet test tests/Server.Tests/DeskFerry.Server.Tests.csproj -c Release --no-build
+      - run: dotnet test tests/App.Tests/DeskFerry.App.Tests.csproj -c Release --no-build
+        env:
+          DESKFERRY_PICTURES: ${{ github.workspace }}/pictures
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: window-pictures
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 7
       - run: dotnet publish src/App/DeskFerry.App.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
       - uses: actions/upload-artifact@v7
         with:
@@ -28,10 +40,30 @@ jobs:
 
   linux-server:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        runtime: [linux-x64, linux-arm64, win-x64]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
-      - run: dotnet test tests/Core.Tests/DeskFerry.Core.Tests.csproj -c Release
-      - run: dotnet build src/Server/DeskFerry.Server.csproj -c Release
+      - if: matrix.runtime == 'linux-x64'
+        run: dotnet test tests/Core.Tests/DeskFerry.Core.Tests.csproj -c Release
+      - if: matrix.runtime == 'linux-x64'
+        run: dotnet test tests/Server.Tests/DeskFerry.Server.Tests.csproj -c Release
+      - run: dotnet publish src/Server/DeskFerry.Server.csproj -c Release -r ${{ matrix.runtime }} --self-contained -p:PublishSingleFile=true -o publish
+      - if: matrix.runtime == 'linux-x64'
+        name: Start the published server
+        run: |
+          timeout --preserve-status 5 ./publish/DeskFerry.Server --data "$RUNNER_TEMP/data" | tee out.txt
+          grep -q 'PUBLIC-ADDRESS:7443#' out.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: DeskFerry-server-${{ matrix.runtime }}
+          path: |
+            publish/DeskFerry.Server
+            publish/DeskFerry.Server.exe
+          if-no-files-found: error
+          retention-days: 7
