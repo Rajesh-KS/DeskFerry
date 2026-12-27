@@ -1,4 +1,4 @@
-# DeskFerry protocol, version 1
+# DeskFerry protocol, version 2
 
 Early draft. It can change until the first release.
 
@@ -47,14 +47,58 @@ The app sends `Ping` every 10 seconds. Both sides treat 30 seconds of silence as
 A device can be in one session at a time. Messages for a session that no longer exists are ignored.
 If the receiver is slow, the server stops reading from the sender.
 
-In version 0.1 `Data` holds a UTF-8 test message. The server could read it. End-to-end encryption
-is the next step and will change this.
+## Password check and encryption
+
+This runs inside `Data`, so the server carries it without being part of it. The first byte of every
+`Data` message says what follows:
+
+| Byte | From | Content |
+| --- | --- | --- |
+| 1 | controller | round 1 (1,600 bytes) |
+| 2 | host | round 1, round 2 (2,400 bytes) |
+| 3 | controller | round 2, controller tag (832 bytes) |
+| 4 | host | host tag (32 bytes) |
+| 5 | host | wrong password; `u8` tries left |
+| 6 | both | encrypted data |
+
+Anything else, or a message at the wrong time, ends the session.
+
+The password check is J-PAKE (RFC 8236, three passes) as in BouncyCastle, with SHA-256 and the
+3072-bit group of NIST (`JPakePrimeOrderGroups.NIST_3072`: `p` 384 bytes, `q` 32 bytes).
+
+- Names in the proofs: `controller 111111111` and `host 222222222`, with the IDs.
+- The password as a number: its UTF-8 bytes, big endian, modulo `q`.
+- Round 1: `g^x1`, `g^x2`, proof of `x1`, proof of `x2`. Round 2: `A`, proof of `x2*s`.
+- A proof is `g^v` and `r = v - x*h mod q`. `h` is SHA-256 over the generator, `g^v`, `g^x` and the
+  name of the sender. Each has a `u32` length in front; numbers have no leading zero bytes.
+  `h` is read as a signed big endian number.
+- On the wire, numbers modulo `p` have 384 bytes and numbers modulo `q` have 32 bytes.
+
+Keys: HKDF-SHA256 with the J-PAKE key (384 bytes) as input, the info text `DeskFerry session keys`, and
+as salt the SHA-256 of all this in a row:
+
+- the ASCII text `DeskFerry session v2`
+- `u32` session, `u32` controller ID, `u32` host ID
+- message 1, message 2, and message 3 without its tag (all without the first byte)
+
+The 128 bytes of output are: controller tag, host tag, key for data from the controller, key for data
+from the host.
+
+The host checks the controller tag first. If it is wrong, the host counts a wrong password and sends
+only message 5. It must never send its own tag before that, or a caller could test guesses without
+being counted. After five wrong passwords the host refuses everything for five minutes.
+
+Encrypted data is AES-256-GCM: ciphertext, then a 16-byte tag. The nonce is 12 bytes: four zero bytes
+and a `u64` that counts the messages in this direction from 0. It is not sent. A message that does not
+decrypt ends the session.
+
+The first decrypted byte says what the data is. For now there is only 1: a chat text in UTF-8.
 
 ## Messages
 
 | Type | Name | From | Payload |
 | --- | --- | --- | --- |
-| 1 | Hello | app | `u16` version (1), public key |
+| 1 | Hello | app | `u16` version (2), public key |
 | 2 | Challenge | server | 32 bytes |
 | 3 | Proof | app | 64 bytes |
 | 4 | Welcome | server | `u32` ID |
