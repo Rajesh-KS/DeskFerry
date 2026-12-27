@@ -65,14 +65,18 @@ public sealed class SecureSession
     }
 
     /// <summary>Returns false if the session is not open or the link is gone.</summary>
-    public async ValueTask<bool> SendAsync(byte[] plain)
+    /// <param name="then">Runs after this message and before the next one, if it was sent.</param>
+    public async ValueTask<bool> SendAsync(byte[] plain, Action? then = null)
     {
         if (plain.Length > MaxPlain)
             throw new ArgumentException($"At most {MaxPlain} bytes fit into one message.", nameof(plain));
         await _sending.WaitAsync(); // the order of encrypting must be the order of sending
         try
         {
-            return IsOpen && await SendAsync(Secret, _cipher!.Encrypt(plain));
+            if (!IsOpen || !await SendAsync(Secret, _cipher!.Encrypt(plain)))
+                return false;
+            then?.Invoke();
+            return true;
         }
         finally
         {

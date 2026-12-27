@@ -101,6 +101,8 @@ public abstract record SessionMessage
             MicState.Kind => new MicState(r.YesNo()),
             WantSound.Kind => new WantSound(r.YesNo()),
             PcSound.Kind => new PcSound(r.Rest()),
+            DirectOffer.Kind => DirectOffer.Read(ref r),
+            DirectSwitch.Kind => new DirectSwitch(),
             _ => null,
         };
         if (message is not null)

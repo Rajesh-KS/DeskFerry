@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Cryptography.X509Certificates;
+using DeskFerry.Core.Direct;
 
 namespace DeskFerry.Server;
 
@@ -17,6 +18,8 @@ public sealed class RelayServer : IAsyncDisposable
     private readonly RateLimiter _newConnections;
     private readonly Task _accepting;
     private readonly Task _expiring;
+    private readonly UdpDatagrams? _mirror;
+    private readonly Task _mirroring = Task.CompletedTask;
 
     private RelayServer(ServerOptions options, Action<string> log)
     {
@@ -48,6 +51,16 @@ public sealed class RelayServer : IAsyncDisposable
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         if (Registry.SkippedLines > 0)
             Log($"Warning: ignored {Registry.SkippedLines} damaged line(s) in devices.txt.");
+        try
+        {
+            _mirror = new UdpDatagrams(Port);
+            _mirroring = MirrorAsync(_mirror);
+        }
+        catch (SocketException e)
+        {
+            Log($"Warning: cannot use UDP port {Port} ({e.SocketErrorCode}). PCs in different networks may not find a direct way.");
+        }
+
         _accepting = AcceptAsync();
         _expiring = ExpireAsync();
     }
@@ -75,6 +88,8 @@ public sealed class RelayServer : IAsyncDisposable
     {
         await _stop.CancelAsync();
         _listener.Stop();
+        _mirror?.Dispose();
+        await _mirroring;
         await _accepting;
         await _expiring;
         await Task.WhenAll(_running.Keys);
@@ -162,6 +177,15 @@ public sealed class RelayServer : IAsyncDisposable
                     _perAddress.Remove(address);
             }
         }
+    }
+
+    /// <summary>Tells apps their public address. One limit for all, because the sender of a datagram can be a lie.</summary>
+    private async Task MirrorAsync(UdpDatagrams mirror)
+    {
+        var limit = new RateLimiter(perSecond: 1000, burst: 2000, TimeProvider.System);
+        while (await mirror.ReceiveAsync() is var (question, from))
+            if (AddressMirror.Answer(question, from) is { } reply && limit.TryTake(""))
+                await mirror.SendAsync(reply, from);
     }
 
     private async Task ExpireAsync()

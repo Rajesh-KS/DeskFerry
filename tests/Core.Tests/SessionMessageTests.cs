@@ -27,6 +27,8 @@ public class SessionMessageTests
         (new ReleaseAll(), "18"),
         (new ClipboardPart(true, [0x41]), "1E0141"),
         (new Voice([1, 2]), "3C0102"),
+        (new DirectSwitch(), "47"),
+        (new DirectOffer(new byte[32], [new(System.Net.IPAddress.Parse("10.0.0.2"), 5000)]), "46" + new string('0', 64) + "01" + "00000000000000000000FFFF0A000002" + "1388"),
         (new MicState(true), "3D01"),
         (new WantSound(false), "3E00"),
         (new PcSound([1, 2]), "3F0102"),

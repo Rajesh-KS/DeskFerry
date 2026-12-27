@@ -1,7 +1,9 @@
 using System.Diagnostics;
+using System.Net;
 using System.Text;
 using DeskFerry.Core;
 using DeskFerry.Core.Client;
+using DeskFerry.Core.Direct;
 using DeskFerry.Core.Protocol;
 using DeskFerry.Core.Security;
 using Xunit;
@@ -366,5 +368,32 @@ public class EndToEndTests : IDisposable
             Assert.Contains((await device.Online()).ToString(), log.ToString());
         Assert.DoesNotContain("127.0.0.1", log.ToString());
         Assert.DoesNotContain("MFkw", log.ToString());
+    }
+}
+
+public class MirrorTests
+{
+    [Fact]
+    public async Task The_server_tells_an_app_its_address()
+    {
+        using var folder = new TempFolder();
+        await using var server = RelayServer.Start(new ServerOptions { Port = 0, DataFolder = folder.Path });
+        var network = new UdpNetwork(new ServerAddress("127.0.0.1", server.Port, null));
+        var (socket, addresses) = (await network.OpenAsync(CancellationToken.None))!.Value;
+        var port = ((UdpDatagrams)socket).Port;
+        Assert.True(addresses.Contains(new IPEndPoint(IPAddress.Loopback, port))); // as the server sees it
+        Assert.True(addresses.Length <= 8 && addresses.All(a => a.Port == port));
+        socket.Dispose();
+    }
+
+    [Fact]
+    public async Task Without_an_answer_the_own_addresses_are_enough()
+    {
+        var network = new UdpNetwork(new ServerAddress("127.0.0.1", 9, null));
+        if (await network.OpenAsync(CancellationToken.None) is var (socket, addresses))
+        {
+            Assert.True(!addresses.Any(a => IPAddress.IsLoopback(a.Address)));
+            socket.Dispose();
+        }
     }
 }
