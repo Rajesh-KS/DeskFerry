@@ -1,0 +1,95 @@
+<UserControl x:Class="DeskFerry.App.SecurityPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="#E8EEF9">
+    <UserControl.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="ShowIf" />
+        </ResourceDictionary>
+    </UserControl.Resources>
+    <!-- DataContext: MainViewModel -->
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+        <StackPanel>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,16" BorderBrush="#1E5A70">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Heading}" Text="How this PC is protected" />
+                    <DockPanel Margin="0,12,0,0">
+                        <Path DockPanel.Dock="Left" Style="{StaticResource Icon}" Data="{StaticResource CheckIcon}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                        <StackPanel>
+                            <TextBlock Text="End-to-end encrypted" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource Small}" Text="Only the two PCs can read the screen, files and messages. The server cannot." />
+                        </StackPanel>
+                    </DockPanel>
+                    <DockPanel Margin="0,12,0,0">
+                        <Path DockPanel.Dock="Left" Style="{StaticResource Icon}" Data="{StaticResource CheckIcon}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                        <StackPanel>
+                            <TextBlock Text="Nobody connects without you" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource Small}" Text="You accept each request, or the person has your access password." />
+                        </StackPanel>
+                    </DockPanel>
+                    <DockPanel Margin="0,12,0,0">
+                        <Path DockPanel.Dock="Left" Style="{StaticResource Icon}" Data="{StaticResource CheckIcon}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                        <StackPanel>
+                            <TextBlock Text="Always visible" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource Small}" Text="While someone is connected, this PC shows it, with a Disconnect button." />
+                        </StackPanel>
+                    </DockPanel>
+                    <DockPanel Margin="0,12,0,0">
+                        <Path DockPanel.Dock="Left" Style="{StaticResource Icon}" Data="{StaticResource CheckIcon}" Margin="0,0,12,0" VerticalAlignment="Top" />
+                        <StackPanel>
+                            <TextBlock Text="Five wrong passwords block" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource Small}" Text="Counted on this PC. Blocks of the access password get longer each time." />
+                        </StackPanel>
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Small}" Margin="0,14,0,0" Text="The encryption uses well-known methods, but no expert has checked this app yet. Do not rely on it for very sensitive data." />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Heading}" Text="Access password" />
+                    <TextBlock Text="{Binding Settings.AccessText}" Margin="0,10,0,0" />
+                    <Button Content="Open settings" Click="OpenSettings" Style="{StaticResource Secondary}" HorizontalAlignment="Left" Margin="0,12,0,0" Padding="16,0" />
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Heading}" Text="Wrong passwords" />
+                    <TextBlock Style="{StaticResource Small}" Margin="0,8,0,0" Text="Nobody typed a wrong password for this PC." Visibility="{Binding HasNoWrongTries, Converter={StaticResource ShowIf}}" />
+                    <ItemsControl ItemsSource="{Binding WrongTries}" Focusable="False" MaxHeight="300">
+                        <ItemsControl.Template>
+                            <ControlTemplate TargetType="ItemsControl">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
+                                    <ItemsPresenter />
+                                </ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,8,0,0">
+                                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Small}" Text="{Binding When}" />
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Who}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Style="{StaticResource Small}" Text="{Binding What}" />
+                                    </StackPanel>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,16">
+                <StackPanel>
+                    <TextBlock Style="{StaticResource Heading}" Text="About DeskFerry" />
+                    <TextBlock Style="{StaticResource Small}" Margin="0,4,0,0" Text="Free software with the Apache 2.0 license. It contains other free software." />
+                    <TextBlock Style="{StaticResource Small}" x:Name="VersionText" />
+                    <Button Content="Show licenses" Click="ShowLicenses" Style="{StaticResource Secondary}" HorizontalAlignment="Left" Margin="0,12,0,0" Padding="16,0" />
+                    <TextBox x:Name="Licenses" Visibility="Collapsed" IsReadOnly="True" MaxHeight="320" Margin="0,12,0,0" VerticalScrollBarVisibility="Auto" TextWrapping="Wrap"
+                             Background="{StaticResource SideBar}" Foreground="{StaticResource Text}" BorderBrush="{StaticResource Line}" FontFamily="Consolas" FontSize="12" Padding="10" AutomationProperties.Name="Licenses" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

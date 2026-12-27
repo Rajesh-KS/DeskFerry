@@ -1,0 +1,103 @@
+<Window x:Class="DeskFerry.App.RequestWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskFerry: connection request" Width="520" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Topmost="True" ShowActivated="False" UseLayoutRounding="True"
+        Background="#0B1120" Foreground="#E8EEF9" FontFamily="Segoe UI" FontSize="14">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="ShowIf" />
+        </ResourceDictionary>
+    </Window.Resources>
+    <StackPanel Margin="26,22" Background="{StaticResource SideBar}">
+        <TextBlock Style="{StaticResource Heading}" FontSize="22" Text="Connection request" />
+        <TextBlock Style="{StaticResource Small}" FontSize="14" Text="{Binding AskedText}" Margin="0,4,0,16" />
+
+        <Border Style="{StaticResource Card}" CornerRadius="12" Padding="16,12">
+            <StackPanel>
+                <DockPanel>
+                    <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="12" Padding="10,3" Background="#1E1A10" BorderBrush="#8A6A1F"
+                            BorderThickness="1" Visibility="{Binding IsFirstTime, Converter={StaticResource ShowIf}}">
+                        <TextBlock Text="First time" FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource Amber}" />
+                    </Border>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource Small}" Text="Their ID" />
+                        <TextBlock Text="{Binding PeerId}" FontFamily="{StaticResource Display}" FontSize="30" FontWeight="Bold" Foreground="#A5F3FC" />
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock Style="{StaticResource Small}" Margin="0,6,0,0" Text="Name sent by their PC (not verified)" />
+                <TextBlock Text="{Binding AskedName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+        </Border>
+
+        <TextBlock Style="{StaticResource Small}" Margin="0,16,0,8" Text="Choose what they can use" />
+        <WrapPanel Margin="-4,0">
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowControl}"
+                      Visibility="{Binding WantsControl, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Mouse and keyboard">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource MouseIcon}" />
+                    <TextBlock Text="Mouse + keyboard" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowClipboard}"
+                      Visibility="{Binding WantsControl, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Clipboard">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource CopyIcon}" />
+                    <TextBlock Text="Clipboard" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowFiles}"
+                      Visibility="{Binding WantsFiles, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Files (asks each time)">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource FilesIcon}" />
+                    <TextBlock Text="Files (asks each time)" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowBrowse}"
+                      Visibility="{Binding WantsFiles, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Look into folders">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource DevicesIcon}" />
+                    <TextBlock Text="Look into folders" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowChat}" AutomationProperties.Name="Chat">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource ChatIcon}" />
+                    <TextBlock Text="Chat" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowVoice}"
+                      Visibility="{Binding WantsVoice, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Talk (your mic starts off)">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource MicIcon}" />
+                    <TextBlock Text="Talk (your mic starts off)" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <CheckBox Style="{StaticResource PermissionTile}" Height="46" Width="222" Margin="4" IsChecked="{Binding AllowSound}"
+                      Visibility="{Binding WantsScreen, Converter={StaticResource ShowIf}}" AutomationProperties.Name="Sound of this PC">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource SoundIcon}" />
+                    <TextBlock Text="Sound of this PC" Margin="9,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+        </WrapPanel>
+
+        <Border Background="#1E1A10" BorderBrush="#8A6A1F" BorderThickness="1" CornerRadius="12" Padding="14,10" Margin="0,16,0,0">
+            <StackPanel>
+                <TextBlock Text="Accept only if you know who this is." FontWeight="SemiBold" Foreground="{StaticResource Amber}" />
+                <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="#E9D8A6"
+                           Text="Never accept after an unexpected call or message. After you accept, they still need your one-time password." />
+            </StackPanel>
+        </Border>
+
+        <UniformGrid Rows="1" Margin="-5,18,-5,0">
+            <Button Content="Decline" Command="{Binding DeclineCommand}" Style="{StaticResource Secondary}" Margin="5,0" />
+            <Button Content="Accept" Command="{Binding AcceptCommand}" Style="{StaticResource Primary}" Margin="5,0" />
+        </UniformGrid>
+        <TextBlock Style="{StaticResource Small}" HorizontalAlignment="Center" Margin="0,12,0,0"
+                   Text="{Binding SecondsLeft, StringFormat='Declines automatically in {0} s'}" />
+    </StackPanel>
+</Window>
