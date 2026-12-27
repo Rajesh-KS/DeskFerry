@@ -20,7 +20,7 @@ public class SoundDeviceTests(ITestOutputHelper output)
         void Fill(Span<short> samples)
         {
             while (left.Count < samples.Length)
-                left.AddRange(SoundTests.Tone(piece++, channels: 2));
+                left.AddRange(Tones.Tone(piece++, channels: 2));
             left[..samples.Length].ToArray().CopyTo(samples);
             left.RemoveRange(0, samples.Length);
         }
@@ -35,7 +35,7 @@ public class SoundDeviceTests(ITestOutputHelper output)
 
         output.WriteLine($"{heard.Count} samples, problems: {string.Join(" | ", problems)}");
         if (heard.Count > 24_000)
-            Assert.InRange(SoundTests.Share(heard.Skip(heard.Count - 9600).ToArray(), 440), 0.9, 1.01);
+            Assert.InRange(Tones.Share(heard.Skip(heard.Count - 9600).ToArray(), 440), 0.9, 1.01);
         else
             Assert.True(problems.Exists(p => p.Contains("speakers or headphones")), "neither sound nor an explanation");
     }

@@ -8,30 +8,6 @@ namespace DeskFerry.Core.Tests;
 
 public class SoundTests
 {
-    /// <summary>A tone. The same start time gives the same samples.</summary>
-    internal static short[] Tone(int piece, double frequency = 440, int channels = 1, double volume = 8000)
-    {
-        var samples = new short[960 * channels];
-        for (var i = 0; i < 960; i++)
-            for (var c = 0; c < channels; c++)
-                samples[i * channels + c] = (short)(volume * Math.Sin(2 * Math.PI * frequency * (piece * 960 + i) / 48_000));
-        return samples;
-    }
-
-    /// <summary>How strong this frequency is, compared with everything: 0 to 1.</summary>
-    internal static double Share(ReadOnlySpan<short> samples, double frequency)
-    {
-        double sine = 0, cosine = 0, all = 0;
-        for (var i = 0; i < samples.Length; i++)
-        {
-            sine += samples[i] * Math.Sin(2 * Math.PI * frequency * i / 48_000);
-            cosine += samples[i] * Math.Cos(2 * Math.PI * frequency * i / 48_000);
-            all += (double)samples[i] * samples[i];
-        }
-
-        return all == 0 ? 0 : 2 * (sine * sine + cosine * cosine) / (samples.Length * all);
-    }
-
     [Theory]
     [InlineData(1, 60)]
     [InlineData(2, 200)]
@@ -41,12 +17,12 @@ public class SoundTests
         var (heard, bytes) = (new List<short>(), 0);
         for (var i = 0; i < 50; i++)
         {
-            var packet = encoder.Encode(Tone(i, channels: channels))!;
+            var packet = encoder.Encode(Tones.Tone(i, channels: channels))!;
             bytes += packet.Length;
             heard.AddRange(decoder.Decode(packet).Where((_, at) => at % channels == 0));
         }
 
-        Assert.InRange(Share(heard.Skip(9600).ToArray(), 440), 0.95, 1.01);
+        Assert.InRange(Tones.Share(heard.Skip(9600).ToArray(), 440), 0.95, 1.01);
         Assert.InRange(bytes / 50, 5, mostBytes + 100);
     }
 
@@ -54,10 +30,10 @@ public class SoundTests
     public void Silence_is_not_sent_but_the_end_of_a_word_is()
     {
         var encoder = new SoundEncoder(1);
-        Assert.NotNull(encoder.Encode(Tone(0)));
+        Assert.NotNull(encoder.Encode(Tones.Tone(0)));
         var sent = Enumerable.Range(0, 100).Count(_ => encoder.Encode(new short[960]) is not null);
         Assert.Equal(15, sent);
-        Assert.NotNull(encoder.Encode(Tone(1)));
+        Assert.NotNull(encoder.Encode(Tones.Tone(1)));
     }
 
     [Theory]
@@ -174,13 +150,13 @@ public class SessionSoundTests
 
         for (var i = 0; i < 15; i++)
         {
-            pair.ControllerDevices.Microphone!(SoundTests.Tone(i));
+            pair.ControllerDevices.Microphone!(Tones.Tone(i));
             await Until(() => pair.FromController.OfType<Voice>().Count() == i + 1);
         }
 
         var heard = new short[9600];
         pair.HostDevices.Speakers[1](heard);
-        Assert.InRange(SoundTests.Share(heard.AsSpan(2400), 440), 0.9, 1.01);
+        Assert.InRange(Tones.Share(heard.AsSpan(2400), 440), 0.9, 1.01);
 
         await pair.Controller.SetMicrophoneAsync(false);
         Assert.Null(pair.ControllerDevices.Microphone);
@@ -196,13 +172,13 @@ public class SessionSoundTests
         Assert.True(pair.Host.IsSoundOn);
         for (var i = 0; i < 15; i++)
         {
-            pair.HostDevices.System!(SoundTests.Tone(i, 600, channels: 2));
+            pair.HostDevices.System!(Tones.Tone(i, 600, channels: 2));
             await Until(() => pair.FromHost.OfType<PcSound>().Count() == i + 1);
         }
 
         var heard = new short[9600];
         pair.ControllerDevices.Speakers[2](heard);
-        Assert.InRange(SoundTests.Share(heard.Where((_, i) => i % 2 == 0).Skip(1200).ToArray(), 600), 0.9, 1.01);
+        Assert.InRange(Tones.Share(heard.Where((_, i) => i % 2 == 0).Skip(1200).ToArray(), 600), 0.9, 1.01);
 
         await pair.Controller.SetSoundAsync(false);
         Assert.Null(pair.HostDevices.System);
@@ -215,12 +191,12 @@ public class SessionSoundTests
         var pair = new Pair();
         await pair.Controller.SetSoundAsync(true);
         await pair.Controller.SetMicrophoneAsync(true);
-        pair.ControllerDevices.Microphone!(SoundTests.Tone(0));
+        pair.ControllerDevices.Microphone!(Tones.Tone(0));
         await Until(() => pair.HostDevices.Speakers.ContainsKey(1));
-        pair.HostDevices.System!(SoundTests.Tone(0, channels: 2)); // this would be his own voice
+        pair.HostDevices.System!(Tones.Tone(0, channels: 2)); // this would be his own voice
         await Task.Delay(400);
         Assert.Empty(pair.FromHost.OfType<PcSound>());
-        pair.HostDevices.System!(SoundTests.Tone(1, channels: 2));
+        pair.HostDevices.System!(Tones.Tone(1, channels: 2));
         await Until(() => pair.FromHost.OfType<PcSound>().Any());
     }
 
@@ -234,7 +210,7 @@ public class SessionSoundTests
         // A changed app could send anyway.
         pair.Host.Handle(new WantSound(true));
         pair.Host.Handle(new MicState(true));
-        pair.Host.Handle(new Voice(new SoundEncoder(1).Encode(SoundTests.Tone(0))!));
+        pair.Host.Handle(new Voice(new SoundEncoder(1).Encode(Tones.Tone(0))!));
         Assert.Null(pair.HostDevices.System);
         Assert.False(pair.Host.IsTheirMicrophoneOn);
         Assert.Empty(pair.HostDevices.Speakers);
@@ -260,7 +236,7 @@ public class SessionSoundTests
     public async Task A_host_never_gets_sound_from_the_controller()
     {
         var pair = new Pair();
-        pair.Host.Handle(new PcSound(new SoundEncoder(2).Encode(SoundTests.Tone(0, channels: 2))!));
+        pair.Host.Handle(new PcSound(new SoundEncoder(2).Encode(Tones.Tone(0, channels: 2))!));
         Assert.Empty(pair.HostDevices.Speakers);
         pair.Controller.Handle(new WantSound(true)); // and nobody can switch on a controller
         Assert.Null(pair.ControllerDevices.System);
@@ -283,7 +259,7 @@ public class SessionSoundTests
         }, () => Permissions.All, isHost: false);
         await side.SetMicrophoneAsync(true);
         for (var i = 0; i < 100; i++)
-            devices.Microphone!(SoundTests.Tone(i));
+            devices.Microphone!(Tones.Tone(i));
         await Task.Delay(100);
         gate.SetResult(true);
         await Task.Delay(100);
