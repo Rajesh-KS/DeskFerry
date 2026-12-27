@@ -24,8 +24,9 @@ public static class LoginProof
             return key.VerifyData(Content(publicKey, challenge, certificateHash), signature,
                 HashAlgorithmName.SHA256, DSASignatureFormat.IeeeP1363FixedFieldConcatenation);
         }
-        catch (CryptographicException)
+        catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException)
         {
+            // Windows reports a point that is not on the curve as "not supported".
             return false;
         }
     }
