@@ -1,0 +1,42 @@
+<Window x:Class="DeskFerry.App.HostSign"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="DeskFerry: someone is connected" SizeToContent="WidthAndHeight" WindowStyle="None" AllowsTransparency="True"
+        ResizeMode="NoResize" Topmost="True" ShowActivated="False" ShowInTaskbar="False" UseLayoutRounding="True"
+        Background="Transparent" Foreground="#E8EEF9" FontFamily="Segoe UI" FontSize="13">
+    <Window.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <BooleanToVisibilityConverter x:Key="ShowIf" />
+        </ResourceDictionary>
+    </Window.Resources>
+    <Border Background="#0B1120" BorderBrush="{StaticResource Accent}" BorderThickness="2" CornerRadius="24" Padding="16,7,8,7"
+            MouseLeftButtonDown="Drag" Cursor="SizeAll" ToolTip="Drag to move">
+        <StackPanel Orientation="Horizontal">
+            <Ellipse Width="10" Height="10" Fill="#F87171" VerticalAlignment="Center" Margin="0,0,10,0" />
+            <TextBlock Text="{Binding HostText}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,14,0" />
+            <Button Command="{Binding ToggleControlCommand}" Visibility="{Binding CanGiveControl, Converter={StaticResource ShowIf}}">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource Tool}">
+                        <Setter Property="Content" Value="Allow control" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding PeerHasControl}" Value="True">
+                                <Setter Property="Content" Value="Stop control" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+            <CheckBox Style="{StaticResource ToolSwitch}" IsChecked="{Binding IsMicrophoneOn}" Visibility="{Binding CanTalk, Converter={StaticResource ShowIf}}"
+                      ToolTip="They hear you while this is on. If someone hears an echo, use headphones." AutomationProperties.Name="Microphone">
+                <StackPanel Orientation="Horizontal" Margin="4,0">
+                    <Path Style="{StaticResource Icon}" Data="{StaticResource MicIcon}" />
+                    <TextBlock Text="Mic" Margin="8,0,0,0" />
+                </StackPanel>
+            </CheckBox>
+            <Button Content="Disconnect" Command="{Binding DisconnectCommand}" Style="{StaticResource Danger}" Height="36" Padding="14,0" />
+        </StackPanel>
+    </Border>
+</Window>
