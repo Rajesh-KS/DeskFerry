@@ -1,0 +1,154 @@
+# DeskFerry protocol, version 3
+
+Early draft. It can change until the first release.
+
+## Connection
+
+- TCP, default port 7443, with TLS 1.2 or 1.3. The app keeps one connection open.
+- All numbers are big endian.
+- Each message is one frame: `u32 length`, `u8 type`, `payload`. The length counts the type and the payload.
+- Largest payload: 1,024 bytes before login, 65,536 bytes after login.
+- The server closes the connection after a malformed frame, an unknown type, a wrong length or an unknown code.
+
+A **server code** tells the app where the server is and which certificate to trust:
+`host:port#fingerprint`. The fingerprint is the SHA-256 of the certificate (DER) in hex.
+Without `#fingerprint` the certificate must pass the normal check for that host name.
+
+## Login
+
+1. App sends `Hello` with the protocol version and its public key.
+2. Server sends `Challenge`: 32 random bytes.
+3. App sends `Proof`: a signature over these bytes, one after the other:
+   - the ASCII text `DeskFerry login v1`
+   - the challenge
+   - SHA-256 of the server certificate that the app sees
+   - SHA-256 of the app's public key
+4. Server sends `Welcome` with the ID. A new key gets a new random ID; a known key keeps its ID.
+
+The key is ECDSA on P-256. The public key is a 91-byte SubjectPublicKeyInfo with an uncompressed
+point. The signature uses SHA-256 and is 64 bytes, `r` then `s` (IEEE P1363). Java and Android
+produce DER signatures, so they need a conversion.
+
+If the same key logs in twice, the older connection gets `Error 5` and is closed. An app that
+gets this must not reconnect by itself.
+
+## Staying online
+
+The app sends `Ping` every 10 seconds. Both sides treat 30 seconds of silence as a lost connection.
+
+## Sessions
+
+1. Controller sends `Connect`. It gets `ConnectPending`, or `ConnectFailed`.
+2. Host gets `Incoming` and sends `Answer`. No answer in 30 seconds means no.
+3. After a yes, both get `SessionStarted`. After a no, the controller gets `ConnectFailed`.
+4. Both can send `Data`. The server passes it on unchanged and does not look inside.
+5. Either side sends `EndSession`; both get `SessionEnded`. The controller can also do this while waiting.
+
+A device can be in one session at a time. Messages for a session that no longer exists are ignored.
+If the receiver is slow, the server stops reading from the sender.
+
+## Password check and encryption
+
+This runs inside `Data`, so the server carries it without being part of it. The first byte of every
+`Data` message says what follows:
+
+| Byte | From | Content |
+| --- | --- | --- |
+| 1 | controller | round 1 (1,600 bytes) |
+| 2 | host | round 1, round 2 (2,400 bytes) |
+| 3 | controller | round 2, controller tag (832 bytes) |
+| 4 | host | host tag (32 bytes) |
+| 5 | host | wrong password; `u8` tries left |
+| 6 | both | encrypted data |
+
+Anything else, or a message at the wrong time, ends the session.
+
+The password check is J-PAKE (RFC 8236, three passes) as in BouncyCastle, with SHA-256 and the
+3072-bit group of NIST (`JPakePrimeOrderGroups.NIST_3072`: `p` 384 bytes, `q` 32 bytes).
+
+- Names in the proofs: `controller 111111111` and `host 222222222`, with the IDs.
+- The password as a number: its UTF-8 bytes, big endian, modulo `q`.
+- Round 1: `g^x1`, `g^x2`, proof of `x1`, proof of `x2`. Round 2: `A`, proof of `x2*s`.
+- A proof is `g^v` and `r = v - x*h mod q`. `h` is SHA-256 over the generator, `g^v`, `g^x` and the
+  name of the sender. Each has a `u32` length in front; numbers have no leading zero bytes.
+  `h` is read as a signed big endian number.
+- On the wire, numbers modulo `p` have 384 bytes and numbers modulo `q` have 32 bytes.
+
+Keys: HKDF-SHA256 with the J-PAKE key (384 bytes) as input, the info text `DeskFerry session keys`, and
+as salt the SHA-256 of all this in a row:
+
+- the ASCII text `DeskFerry session v3`
+- `u32` session, `u32` controller ID, `u32` host ID, `u8` mode
+- message 1, message 2, and message 3 without its tag (all without the first byte)
+
+The 128 bytes of output are: controller tag, host tag, key for data from the controller, key for data
+from the host.
+
+The host checks the controller tag first. If it is wrong, the host counts a wrong password and sends
+only message 5. It must never send its own tag before that, or a caller could test guesses without
+being counted. After five wrong passwords the host refuses everything for five minutes.
+
+Encrypted data is AES-256-GCM: ciphertext, then a 16-byte tag. The nonce is 12 bytes: four zero bytes
+and a `u64` that counts the messages in this direction from 0. It is not sent. A message that does not
+decrypt ends the session.
+
+## Inside the encrypted session
+
+The first decrypted byte is the kind. Unknown kinds are ignored; a broken message ends the session.
+
+| Kind | Name | From | Content |
+| --- | --- | --- | --- |
+| 1 | Chat | both | UTF-8 text |
+| 2 | Allowed | host | `u16` permissions |
+| 3 | Echo | both | `u32` number; the other side answers with kind 4 |
+| 4 | EchoReply | both | `u32` number |
+| 10 | Monitors | host | `u8` count; for each: `i32` x, `i32` y, `u16` width, `u16` height, `u8` primary |
+| 11 | View | controller | `u8` monitor, `u8` quality: 1 auto, 2 fast, 3 sharp |
+| 12 | FramePart | host | `u32` frame, `u8` last part, bytes |
+| 13 | FrameShown | controller | `u32` frame |
+| 14 | ScreenState | host | `u8`: 0 Windows hides the screen, 1 visible |
+| 15 | Cursor | host | `u8` shape |
+| 20 | MouseMove | controller | `u8` monitor, `u16` x, `u16` y in real pixels |
+| 21 | MouseButton | controller | `u8`: 1 left, 2 right, 3 middle, 4 back, 5 forward; `u8` down |
+| 22 | MouseWheel | controller | `i16` delta (120 is one step), `u8` sideways |
+| 23 | Key | controller | `u16` scan code, `u16` Windows key code, `u8` extended, `u8` down |
+| 24 | ReleaseAll | controller | empty: let go of all keys and buttons |
+
+Permissions: 1 screen, 2 control, 4 clipboard, 8 files, 16 chat, 32 voice, 64 system sound,
+128 browse folders. The host enforces them; what the controller asks for does not matter.
+
+**Screen.** The host sends nothing until `View` arrives. The parts of a frame in a row are: `u8` monitor,
+`u16` width, `u16` height, `u16` count, and for each changed area `u16` x, y, width, height, `u32` length
+and a JPEG image. The host never has more than two frames on the way that were not confirmed with
+`FrameShown`.
+
+## Messages
+
+| Type | Name | From | Payload |
+| --- | --- | --- | --- |
+| 1 | Hello | app | `u16` version (3), public key |
+| 2 | Challenge | server | 32 bytes |
+| 3 | Proof | app | 64 bytes |
+| 4 | Welcome | server | `u32` ID |
+| 5 | Ping | app | empty |
+| 6 | Pong | server | empty |
+| 7 | Error | server | `u8` code; then the server closes |
+| 16 | StatusQuery | app | `u32` ID |
+| 17 | StatusReply | server | `u32` ID, `u8`: 0 offline, 1 online, 2 try later |
+| 32 | Connect | controller | `u32` ID of the host, `u8` mode, name of the PC (UTF-8, up to 64 bytes) |
+| 33 | ConnectPending | server | `u32` session, `u32` ID of the host |
+| 34 | ConnectFailed | server | `u32` ID of the host, `u8` reason |
+| 35 | Incoming | server | `u32` session, `u32` ID of the controller, `u8` mode, name |
+| 36 | Answer | host | `u32` session, `u8`: 0 no, 1 yes |
+| 37 | SessionStarted | server | `u32` session, `u32` ID of the other PC, `u8` your role: 1 controller, 2 host |
+| 38 | EndSession | both | `u32` session |
+| 39 | SessionEnded | server | `u32` session, `u8` reason: 1 ended, 2 connection lost, 3 timed out |
+| 40 | Data | both | `u32` session, up to 65,532 bytes |
+
+Error codes: 1 malformed, 2 wrong version, 3 login failed, 4 too many, 5 replaced, 6 server problem.
+
+ConnectFailed reasons: 1 offline or unknown ID, 2 busy, 3 declined, 4 timed out, 5 too many, 6 own ID.
+
+Modes: 1 remote control, 2 view only, 3 files only, 4 chat only. Nobody checks the name.
+
+IDs are from 100000000 to 999999999.

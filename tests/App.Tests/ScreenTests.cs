@@ -1,0 +1,167 @@
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using DeskFerry.Core.Protocol;
+using DeskFerry.Core.Security;
+using DeskFerry.Core.Session;
+using DeskFerry.Core.Tests;
+using DeskFerry.Server;
+using DeskFerry.Server.Tests;
+using DeskFerry.Windows;
+using Xunit;
+
+namespace DeskFerry.App.Tests;
+
+/// <summary>
+/// Opens the real window, goes through every state against a real server, and saves a picture of
+/// each. CI keeps the pictures, so that people can look at them.
+/// </summary>
+[Collection("Screen")]
+public class ScreenTests
+{
+    private static readonly string Pictures =
+        Environment.GetEnvironmentVariable("DESKFERRY_PICTURES") ?? Path.Combine(AppContext.BaseDirectory, "pictures");
+
+    [Fact]
+    public void Every_state_of_the_window_shows_the_right_things() => UiThread.Run(async () =>
+    {
+        var bindingErrors = new StringWriter();
+        PresentationTraceSources.Refresh();
+        PresentationTraceSources.DataBindingSource.Switch.Level = SourceLevels.Warning;
+        PresentationTraceSources.DataBindingSource.Listeners.Add(new TextWriterTraceListener(bindingErrors));
+
+        using var folder = new TempFolder();
+        await using var server = RelayServer.Start(new ServerOptions { DataFolder = folder.File("server"), Port = 0 });
+        await using var mine = Open(folder.File("a"));
+        await using var other = Open(folder.File("b"));
+
+        await mine.Model.StartAsync();
+        await mine.Until(m => m.IsEditingServer);
+        await mine.Expect("1-first-start", ["Which server should this PC use?", "Not connected"], ["Try again"]);
+
+        foreach (var app in new[] { mine, other })
+        {
+            app.Model.ServerCode = $"127.0.0.1:{server.Port}#{server.Fingerprint}";
+            await app.Model.SaveServerAsync();
+            await app.Until(m => m.IsOnline);
+        }
+
+        mine.Model.PartnerId = other.Model.MyId;
+        await mine.Until(m => m.PartnerStatus == "Online");
+        await mine.Expect("2-ready",
+            ["Ready to connect", mine.Model.MyId, mine.Model.Password, "Online", "Connect", "Server online", "Copy ID + password"],
+            ["Which server should this PC use?", "Accept", "Disconnect", "Cancel", "Enter password", "End-to-end encrypted"]);
+
+        await mine.Model.ConnectAsync();
+        await other.Until(m => m.Stage == Stage.Asked);
+        await mine.Expect("3-calling", [$"Waiting for {other.Model.MyId}…  Cancel"], ["Connect"]);
+        await other.Expect("4-asked", ["Connection request", mine.Model.MyId, "TEST-PC", "First time", "Mouse + keyboard", "Chat", "Accept", "Decline"], [],
+            other.Window.Request);
+
+        await other.Model.AcceptAsync();
+        await mine.Until(m => m.Stage == Stage.Verifying);
+        await other.Until(m => m.Stage == Stage.Verifying);
+        await other.Expect("5-tell-password", ["Tell them this password", other.Model.Password, "Cancel"],
+            ["Enter password", "Disconnect", "Send", "End-to-end encrypted"]);
+        mine.Model.PasswordInput = "WRXN GPWD";
+        await mine.Model.EnterPasswordAsync();
+        await mine.Until(m => m.PasswordError != "");
+        await mine.Expect("6-enter-password", ["Enter password", "Password", "Wrong password. 4 tries left.", "Cancel"],
+            ["Tell them this password", "Disconnect", "Send", "End-to-end encrypted"]);
+
+        mine.Model.PasswordInput = other.Model.Password;
+        await mine.Model.EnterPasswordAsync();
+        await mine.Until(m => m.Stage == Stage.InSession);
+        await other.Until(m => m.Stage == Stage.InSession);
+
+        // The controller sees the real screen of this machine.
+        await mine.Until(_ => mine.Window.RemoteScreen.Shown is not null);
+        await mine.Until(m => m.Remote?.CanControl == true);
+        var shown = mine.Window.RemoteScreen.Shown!;
+        using (var screen = new GdiScreen())
+            Assert.Equal((screen.Monitors()[0].Width, screen.Monitors()[0].Height), (shown.PixelWidth, shown.PixelHeight));
+        var pixels = new byte[shown.PixelWidth * shown.PixelHeight * 4];
+        shown.CopyPixels(pixels, shown.PixelWidth * 4, 0);
+        Assert.True(pixels.Distinct().Count() > 20, "the picture is empty");
+        await mine.Expect("7-remote-screen", ["End-to-end encrypted", other.Model.MyId, "Real size", "Auto", "Full screen", "Disconnect"],
+            ["Ready to connect", "This PC", "Copy ID"]);
+
+        // The host sees who is connected, and can chat.
+        await other.Expect("8-host-sign", [$"{mine.Model.MyId} can see and control this PC", "Stop control", "Disconnect"], [], other.Window.Sign);
+        other.Model.Draft = "नमस्ते, message mil gaya";
+        await other.Model.SendAsync();
+        for (var i = 1; i <= 40; i++)
+        {
+            other.Model.Draft = $"Line {i}";
+            await other.Model.SendAsync();
+        }
+
+        await mine.Until(m => m.Messages.Count == 41);
+        await other.Expect("9-host-session", [$"{mine.Model.MyId} is connected", "End-to-end encrypted", "Line 40", "Send"], ["This PC"]);
+        var root = (FrameworkElement)other.Window.Content;
+        var card = (FrameworkElement)other.Window.FindName("SessionCard");
+        Assert.InRange(card.TranslatePoint(new Point(0, card.ActualHeight), root).Y, root.ActualHeight - 30, root.ActualHeight);
+
+        await other.Model.DisconnectAsync();
+        await mine.Until(m => m.Stage == Stage.Idle);
+        await mine.Expect("10-ended", ["The session has ended.", "Connect"], ["Disconnect", "End-to-end encrypted"]);
+        Assert.Null(other.Window.Sign);
+
+        Assert.Equal("", bindingErrors.ToString());
+    });
+
+    private sealed record OpenApp(MainViewModel Model, MainWindow Window) : IAsyncDisposable
+    {
+        public Task Until(Func<MainViewModel, bool> condition) =>
+            Wait.Until(() => Task.FromResult(condition(Model)), "the next state");
+
+        public async Task Expect(string picture, string[] visible, string[] hidden, Window? window = null)
+        {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            var root = (FrameworkElement)(window ?? Window).Content;
+            var bitmap = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+            bitmap.Render(root);
+            var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(bitmap) } };
+            Directory.CreateDirectory(Pictures);
+            using (var file = File.Create(Path.Combine(Pictures, picture + ".png")))
+                png.Save(file);
+
+            var texts = Texts(root).ToHashSet();
+            foreach (var text in visible)
+                Assert.True(texts.Contains(text), $"{picture}: \"{text}\" is missing. Visible: {string.Join(" | ", texts)}");
+            foreach (var text in hidden)
+                Assert.False(texts.Contains(text), $"{picture}: \"{text}\" should be hidden.");
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Model.DisposeAsync();
+            Window.Close();
+        }
+    }
+
+    private static OpenApp Open(string folder)
+    {
+        var dispatcher = Dispatcher.CurrentDispatcher;
+        var model = new MainViewModel(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST-PC", () => new GdiScreen(), new JpegCodec(), new FakeInput()), a => dispatcher.InvokeAsync(a).Task);
+        var window = new MainWindow(model)
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = 0, Top = 0, ShowActivated = false,
+        };
+        window.Show();
+        return new OpenApp(model, window);
+    }
+
+    private static IEnumerable<string> Texts(DependencyObject parent)
+    {
+        if (parent is TextBlock { IsVisible: true } block)
+            yield return block.Text;
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+            foreach (var text in Texts(VisualTreeHelper.GetChild(parent, i)))
+                yield return text;
+    }
+}
