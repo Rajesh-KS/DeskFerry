@@ -254,6 +254,16 @@ public class MainViewModelTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_host_that_cancels_gets_a_new_password()
+    {
+        var (controller, host) = await Accepted();
+        var told = host.App.Password;
+        await host.App.DisconnectAsync();
+        Assert.NotEqual(told, host.App.Password);
+        await controller.Until(a => a.Stage == Stage.Idle, "the end on the controller");
+    }
+
+    [Fact]
     public async Task The_password_can_be_hidden()
     {
         var pc = await OnlinePc();

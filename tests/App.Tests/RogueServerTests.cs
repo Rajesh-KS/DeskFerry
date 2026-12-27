@@ -43,7 +43,7 @@ public class RogueServerTests : IDisposable
         foreach (var lie in lies)
         {
             await frames.WriteAsync(lie.Encode(), default);
-            if (lie is not Incoming || !userAccepts)
+            if (lie is not Incoming { Session: 5 } || !userAccepts)
                 continue;
             await Wait.Until(() => Task.FromResult(app.Stage == Stage.Asked), "the question");
             await app.AcceptAsync();
@@ -84,6 +84,18 @@ public class RogueServerTests : IDisposable
             new Data(6, [65]));
         Assert.Empty(app.Messages);
         Assert.Equal(new EndSession(6), Assert.Single(answers));
+    }
+
+    [Fact]
+    public async Task A_new_request_cannot_push_away_a_session()
+    {
+        var (app, answers) = await RunAgainst(userAccepts: true,
+            new Incoming(5, Stranger),
+            new SessionStarted(5, Stranger, SessionRole.Host),
+            new Incoming(9, new DeviceId(333_333_333)));
+        Assert.Equal(new Answer(9, false), answers[^1]);
+        Assert.Equal(Stage.Verifying, app.Stage);
+        Assert.Equal(Stranger.ToString(), app.PeerId);
     }
 
     [Fact]

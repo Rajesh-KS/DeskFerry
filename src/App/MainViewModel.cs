@@ -298,6 +298,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
     {
         if (Stage is not (Stage.Calling or Stage.Verifying or Stage.InSession))
             return;
+        if (Stage == Stage.Verifying && IsHost)
+            _guard.Renew(); // it may have been told to the wrong person
         Cancelled = _session == 0;
         if (Cancelled)
             BecomeIdle("");
@@ -467,6 +469,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IAsyncDisposable
             case Received { Message: Incoming incoming } when _guard.IsBlocked:
                 Notice = $"Refused a request from {incoming.Controller}: requests are blocked after {PasswordGuard.MaxTries} wrong passwords. Make a new password to allow them now.";
                 _ = SendAsync(new Answer(incoming.Session, false));
+                break;
+            case Received { Message: Incoming incoming } when Stage is not (Stage.Idle or Stage.Calling):
+                _ = SendAsync(new Answer(incoming.Session, false)); // a proper server does not ask now
                 break;
             case Received { Message: Incoming incoming }:
                 _session = incoming.Session;
