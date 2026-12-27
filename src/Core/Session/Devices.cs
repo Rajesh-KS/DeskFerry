@@ -26,6 +26,30 @@ public interface IPictureCodec
     byte[] Decode(byte[] image, int width, int height);
 }
 
+/// <summary>Video for the parts of the screen that move. Sizes are even numbers. Pictures are NV12, see <see cref="Nv12"/>.</summary>
+public interface IVideoCodec
+{
+    bool IsAvailable { get; }
+    IVideoEncoder OpenEncoder(int width, int height, int bitsPerSecond);
+    IVideoDecoder OpenDecoder(int width, int height);
+}
+
+/// <summary>Used by one thread at a time.</summary>
+public interface IVideoEncoder : IDisposable
+{
+    int BitsPerSecond { set; }
+
+    /// <summary>The first picture can be shown without others. Each other one needs all pictures before it.</summary>
+    byte[] Encode(byte[] nv12, TimeSpan time);
+}
+
+/// <summary>Used by one thread at a time.</summary>
+public interface IVideoDecoder : IDisposable
+{
+    /// <exception cref="Protocol.ProtocolException">Broken, or not of the size that was promised.</exception>
+    byte[] Decode(byte[] frame);
+}
+
 public interface IInput
 {
     /// <param name="input">MouseMove, MouseButton, MouseWheel or Key.</param>
