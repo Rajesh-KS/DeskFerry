@@ -15,6 +15,9 @@ been checked by an expert, so do not rely on it for sensitive data.
 3. Type the ID of one PC into the other and press Connect. Press Accept on the first PC.
 4. Type the one-time password that the first PC shows.
 
+To reach your own PC while nobody is there, turn on "Unattended access" in its settings and choose an access
+password. It works while you are signed in to Windows on that PC.
+
 ## Build
 
 Needs Windows 11 and the .NET 10 SDK.

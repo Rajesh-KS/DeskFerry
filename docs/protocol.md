@@ -79,15 +79,20 @@ Keys: HKDF-SHA256 with the J-PAKE key (384 bytes) as input, the info text `DeskF
 as salt the SHA-256 of all this in a row:
 
 - the ASCII text `DeskFerry session v4`
-- `u32` session, `u32` controller ID, `u32` host ID, `u8` mode
+- `u32` session, `u32` controller ID, `u32` host ID, `u8` mode, `u8` access
 - message 1, message 2, and message 3 without its tag (all without the first byte)
 
 The 128 bytes of output are: controller tag, host tag, key for data from the controller, key for data
 from the host.
 
+The password is the one-time password, or for access 2 the access password after PBKDF2-SHA256 with 600,000
+rounds: salt `DeskFerry access ` and the ID of the host as a number, 32 bytes, written as 64 capital hex
+digits. A host without an access password answers no. With one, it answers yes without asking anybody.
+
 The host checks the controller tag first. If it is wrong, the host counts a wrong password and sends
 only message 5. It must never send its own tag before that, or a caller could test guesses without
-being counted. After five wrong passwords the host refuses everything for five minutes.
+being counted. After five wrong passwords the host refuses everything for five minutes. The access
+password is counted separately, and each further block is three times longer, up to four hours.
 
 Encrypted data is AES-256-GCM: ciphertext, then a 16-byte tag. The nonce is 12 bytes: four zero bytes
 and a `u64` that counts the messages in this direction from 0. It is not sent. A message that does not
@@ -212,10 +217,10 @@ sends all later messages again through the server. There is no second attempt in
 | 7 | Error | server | `u8` code; then the server closes |
 | 16 | StatusQuery | app | `u32` ID |
 | 17 | StatusReply | server | `u32` ID, `u8`: 0 offline, 1 online, 2 try later |
-| 32 | Connect | controller | `u32` ID of the host, `u8` mode, name of the PC (UTF-8, up to 64 bytes) |
+| 32 | Connect | controller | `u32` ID of the host, `u8` mode, `u8` access, name of the PC (UTF-8, up to 64 bytes) |
 | 33 | ConnectPending | server | `u32` session, `u32` ID of the host |
 | 34 | ConnectFailed | server | `u32` ID of the host, `u8` reason |
-| 35 | Incoming | server | `u32` session, `u32` ID of the controller, `u8` mode, name |
+| 35 | Incoming | server | `u32` session, `u32` ID of the controller, `u8` mode, `u8` access, name |
 | 36 | Answer | host | `u32` session, `u8`: 0 no, 1 yes |
 | 37 | SessionStarted | server | `u32` session, `u32` ID of the other PC, `u8` your role: 1 controller, 2 host |
 | 38 | EndSession | both | `u32` session |
@@ -227,5 +232,7 @@ Error codes: 1 malformed, 2 wrong version, 3 login failed, 4 too many, 5 replace
 ConnectFailed reasons: 1 offline or unknown ID, 2 busy, 3 declined, 4 timed out, 5 too many, 6 own ID.
 
 Modes: 1 remote control, 2 view only, 3 files only, 4 chat only. Nobody checks the name.
+
+Access: 1 the user of the host has to accept, 2 with the access password of the host.
 
 IDs are from 100000000 to 999999999.

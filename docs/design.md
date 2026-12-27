@@ -27,6 +27,7 @@ There will never be a hidden mode. When someone is connected, the host always se
 - Nothing is sent before the host agrees and the keys are checked.
 - The host enforces every permission itself. Hiding a button on the other side is not enough.
 - Five wrong passwords block further tries. The host counts them, not the server.
+- The access password is off by default and saved only in a form that Windows encrypts for its user.
 - Changed, repeated or oversized messages end the connection.
 - File names are checked, files stay inside the chosen folder, and no file is opened by itself.
 - The controller cannot click or type in DeskFerry's own windows on the host, so it cannot answer for the
@@ -37,7 +38,7 @@ The protocol has not been audited by an expert. See [SECURITY.md](../SECURITY.md
 
 ## Phases
 
-Current phase: 8.
+Current phase: 9.
 
 | Phase | What |
 | --- | --- |
