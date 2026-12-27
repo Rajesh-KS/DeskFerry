@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>DeskFerry</AssemblyName>
+    <RootNamespace>DeskFerry.App</RootNamespace>
+    <ApplicationIcon>DeskFerry.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Core\DeskFerry.Core.csproj" />
+    <ProjectReference Include="..\Windows\DeskFerry.Windows.csproj" />
+  </ItemGroup>
+</Project>
