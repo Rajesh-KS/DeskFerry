@@ -37,7 +37,7 @@ The numbers in `cloud/wrangler.jsonc` limit how many new IDs and connections one
 
 ## A Linux computer
 
-The program is `DeskFerry-server-linux-x64` (Intel or AMD) or `DeskFerry-server-linux-arm64`, from the latest CI run:
+The program is `DeskFerry-server-linux-x64` (Intel or AMD) or `DeskFerry-server-linux-arm64`, from the latest CI run of the main branch:
 **Actions**, pick a run, then **Artifacts**. It needs no .NET. You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRESS` below.
 
 1. In the control panel of the cloud company, allow incoming **TCP port 7443** and **UDP port 7443**.

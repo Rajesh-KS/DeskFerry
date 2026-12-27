@@ -23,8 +23,9 @@ jobs:
       - run: dotnet test tests/App.Tests/DeskFerry.App.Tests.csproj -c Release --no-build --logger "console;verbosity=detailed"
         env:
           DESKFERRY_PICTURES: ${{ github.workspace }}/pictures
+      # A pull request keeps only the app, so that it is easy to find. The rest comes with the main branch.
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: failure() || github.event_name == 'push'
         with:
           name: window-pictures
           path: pictures
@@ -80,6 +81,7 @@ jobs:
           timeout --preserve-status 5 ./publish/DeskFerry.Server --data "$RUNNER_TEMP/data" | tee out.txt
           grep -q 'PUBLIC-ADDRESS:7443#' out.txt
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'push'
         with:
           name: DeskFerry-server-${{ matrix.runtime }}
           path: publish/DeskFerry.Server
