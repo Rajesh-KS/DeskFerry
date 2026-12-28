@@ -17,22 +17,41 @@ needs no account, only the code.
 
 ## Cloudflare, free
 
-1. Make an account at [cloudflare.com](https://dash.cloudflare.com/sign-up). The free plan is enough.
-2. Press this button and connect your GitHub account when it asks. It copies the folder `cloud` into a new
-   repository of yours and starts it:
+The server runs in **your own** account. Nobody else can see your account, and this repository contains no account and
+no server of anybody. The names on the pages of Cloudflare may differ a little from the ones here.
+
+1. Make a free account at [Cloudflare](https://dash.cloudflare.com/sign-up) and one at
+   [GitHub](https://github.com/signup), if you have none. The free plan is enough.
+2. Press this button, sign in to Cloudflare and connect your GitHub account when it asks. In DeskFerry, the button
+   "Open the setup page" does the same. It copies the folder `cloud` into a new repository of yours and starts it:
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Rajesh-KS/DeskFerry/tree/main/cloud)
 3. The page asks for `SERVER_KEY`. That is the password of your server: 12 to 100 characters that you make up.
-   The example that may stand there does not work, because everybody knows it.
+   The example that may stand there does not work, because everybody knows it. Leave the other fields as they are
+   and finish the setup. It takes a few minutes.
 4. Open the address that you get, for example `https://deskferry.NAME.workers.dev`. It must say "Ready."
-   If it says "Not ready", set the secret `SERVER_KEY` in the settings of the Worker, under "Variables and Secrets".
-5. In DeskFerry: **Settings**, "Internet server", **Change**, type the address and the password, **Save**.
+   If it says "Not ready", set the password as described below.
+5. In DeskFerry: **Settings**, "Internet server", **Set up**, type the address and the password, **Save**.
    The bottom left then says "Online".
 6. Press **Copy code for a friend** and send it to the person with the other PC. There: **Settings**,
-   "Internet server", **Change**, paste it, **Save**. That is needed only once.
+   "Internet server", **Set up**, paste it, **Save**. That is needed only once.
 
 The code contains the password of the server. It does not open any PC: for that, the password of the PC is needed.
-To lock everybody out, change `SERVER_KEY` and give the new code to those who may stay.
+
+**Set or change the password:** in the Cloudflare dashboard, open **Workers & Pages**, your server, **Settings**. Under
+"Variables and Secrets", add or edit `SERVER_KEY` with the type **Secret**, and press **Deploy**. Everybody with the old
+code is then locked out. Type the new password in DeskFerry and give the new code to those who may stay.
+
+**Update the server:** your copy does not follow this repository. If a new version of DeskFerry needs a newer server,
+copy the new files of the folder `cloud` into your repository. Cloudflare then builds it again.
+
+**Without a GitHub account:** install [Node.js](https://nodejs.org), download this repository, and run this in its
+folder `cloud`. The second line opens the sign-in page of Cloudflare, the last one asks for the password:
+
+    npm install
+    npx wrangler login
+    npx wrangler deploy
+    npx wrangler secret put SERVER_KEY
 
 `NAME` is the same for everything in your account and everyone who uses your server can see it. You can change it
 on the page "Workers & Pages".
@@ -91,7 +110,7 @@ The program is `DeskFerry-server-linux-x64` (Intel or AMD) or `DeskFerry-server-
        sudo journalctl -u deskferry | grep PUBLIC-ADDRESS
 
 6. Replace `PUBLIC-ADDRESS` in that line with the address of the VM. That is the server code: in DeskFerry on both PCs,
-   **Settings**, "Internet server", **Change**, paste it, **Save**.
+   **Settings**, "Internet server", **Set up**, paste it, **Save**.
 
 The Ubuntu images of Oracle Cloud have a second firewall inside the VM. Open the port there too:
 

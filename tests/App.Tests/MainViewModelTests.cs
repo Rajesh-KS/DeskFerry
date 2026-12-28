@@ -174,6 +174,7 @@ public class MainViewModelTests : IAsyncLifetime
         var pc = NewPc();
         await pc.App.StartAsync();
         Assert.False(pc.App.CanShareServer);
+        Assert.Equal("Set up", pc.App.ServerButtonText);
         await pc.App.EditServer();
         pc.App.ServerCode = "https://ferry.invalid";
         await pc.App.SaveServerAsync();
@@ -188,6 +189,7 @@ public class MainViewModelTests : IAsyncLifetime
         Assert.Equal("ferry.invalid", pc.App.ServerText);
         Assert.Equal("https://ferry.invalid/#my-server-password", pc.App.UsedServerCode);
         Assert.True(pc.App.CanShareServer);
+        Assert.Equal("Change", pc.App.ServerButtonText);
         Assert.DoesNotContain("my-server-password", File.ReadAllText(Path.Combine(_folder.File("pc0"), "settings.json")));
         await pc.App.EditServer();
         Assert.Equal(("https://ferry.invalid/", ""), (pc.App.ServerCode, pc.App.ServerKey)); // not shown again

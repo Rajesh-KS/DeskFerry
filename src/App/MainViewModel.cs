@@ -174,6 +174,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>All that a friend needs to use the same server. Empty without a server. It contains the password.</summary>
     public string UsedServerCode => InternetServer?.Code ?? "";
     public bool CanShareServer => InternetServer is not null;
+    public string ServerButtonText => CanShareServer ? "Change" : "Set up";
     public string ServerText => InternetServer is not { } server ? "None"
         : server.Web is { } web ? web.Authority
         : $"{server.Host}:{server.Port}";
@@ -1190,7 +1191,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         IsInNetwork = LanFinder.HasBroadcast;
         if (link.State != LinkState.Online)
             PartnerStatus = "";
-        foreach (var name in (string[])[nameof(IsOnline), nameof(IsStopped), nameof(IsReady), nameof(LinkText), nameof(LinkHint), nameof(ServerText), nameof(CanShareServer)])
+        foreach (var name in (string[])[nameof(IsOnline), nameof(IsStopped), nameof(IsReady), nameof(LinkText), nameof(LinkHint), nameof(ServerText), nameof(CanShareServer), nameof(ServerButtonText)])
             Changed(name);
         if (link.State is LinkState.Online or LinkState.Stopped)
             _ = CheckPartnerAsync();

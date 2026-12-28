@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -113,3 +114,22 @@ jobs:
           dotnet test tests/Server.Tests/DeskFerry.Server.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~CloudTests" --logger "console;verbosity=detailed"
         env:
           DESKFERRY_CLOUD: "ws://127.0.0.1:8787/#test-server-password"
+
+  # A tag such as v0.1.0 puts the program that passed all of the above on the Releases page.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux-server, cloud-server]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: gh run download "$GITHUB_RUN_ID" --name DeskFerry-win-x64
+      - run: >
+          gh release create "$GITHUB_REF_NAME" DeskFerry.exe --verify-tag --prerelease
+          --title "DeskFerry ${GITHUB_REF_NAME#v}, test version"
+          --notes "Download DeskFerry.exe, one file for both PCs. How to use it: https://github.com/$GITHUB_REPOSITORY#how-to-use-it"

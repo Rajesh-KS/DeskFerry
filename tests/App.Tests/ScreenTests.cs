@@ -49,6 +49,14 @@ public class ScreenTests
         mine.Click("Copy ID");
         await mine.Until(_ => Clipboard.GetText() == mine.Model.MyId);
 
+        // Nobody's server is in the program. The settings show how to get one.
+        mine.Model.Page = Page.Settings;
+        await mine.Expect("1b-no-server", ["None", "Set up"], ["Copy code for a friend", "Open the setup page"]);
+        await mine.Model.EditServer();
+        await mine.Expect("1c-own-server", ["You have a code from a friend", "Your own server, free", "Open the setup page", "Read all steps", "Save"], ["Copy code for a friend", "Use no internet server"]);
+        await mine.Model.EditServer();
+        mine.Model.Page = Page.Home;
+
         foreach (var app in new[] { mine, other })
         {
             app.Model.ServerCode = $"127.0.0.1:{server.Port}#{server.Fingerprint}";

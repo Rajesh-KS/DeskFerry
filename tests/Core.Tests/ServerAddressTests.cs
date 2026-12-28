@@ -79,7 +79,7 @@ public class ServerAddressTests
         Assert.True(ServerAddress.TryParse("https://ferry.example.workers.dev/", out var address));
         var full = address! with { Key = "my secret # 100% नमस्ते" };
         Assert.DoesNotContain("secret", full.ToString()); // safe to show and to write down
-        Assert.True(full.Code.StartsWith("https://ferry.example.workers.dev/#", StringComparison.Ordinal));
+        Assert.StartsWith("https://ferry.example.workers.dev/#", full.Code);
         Assert.DoesNotContain(" ", full.Code);
         Assert.True(ServerAddress.TryParse(full.Code, out var again));
         Assert.Equal(full, again);

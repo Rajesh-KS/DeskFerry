@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using DeskFerry.Core;
 using DeskFerry.Windows;
 using Microsoft.Win32;
 
@@ -57,6 +58,21 @@ public partial class SettingsPage : UserControl
     {
         if (DataContext is MainViewModel model)
             MainWindow.Copy(model.UsedServerCode, ShareText, "Copy code for a friend");
+    }
+
+    private void OpenServerSetup(object sender, RoutedEventArgs e) => OpenInBrowser(ProductInfo.ServerSetupPage);
+    private void OpenServerGuide(object sender, RoutedEventArgs e) => OpenInBrowser(ProductInfo.ServerGuide);
+
+    private void OpenInBrowser(string address)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
+        }
+        catch (Win32Exception)
+        {
+            MessageBox.Show(Window.GetWindow(this)!, $"Windows could not open the browser. The address is:\n\n{address}", ProductInfo.Name);
+        }
     }
 
     /// <summary>Starts this program once more as an administrator. Windows asks the user first.</summary>

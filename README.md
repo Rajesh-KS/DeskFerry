@@ -1,31 +1,82 @@
 # DeskFerry
 
-A free, open-source remote desktop app, written from scratch in C#.
-Windows to Windows first; Android later.
+A free, open-source remote desktop app for Windows, written from scratch in C#. Android comes later.
 
-**Status: early development.** You can see and control another Windows PC after its user accepts and
-tells you a one-time password. Text that you copy appears on both PCs, and you can send files, look
-into folders if the host allows it, chat and talk. The connection is encrypted from PC to PC. The encryption has not
-been checked by an expert, so do not rely on it for sensitive data.
+You can see and control another Windows PC after its user accepts and tells you a one-time password. Text that you
+copy appears on both PCs, and you can send files, look into folders if the host allows it, chat and talk.
 
-## Try it
+**Status: early test version.** The connection is encrypted from PC to PC, but the encryption has not been checked by
+an expert, so do not rely on it for sensitive data.
 
-You need only `DeskFerry.exe` on both PCs.
+## How to use it
 
-1. Start it on both. If Windows asks about the firewall, allow **private networks**.
-2. Type the ID of one PC into the other and press Connect. Press Accept on the first PC.
-3. Type the one-time password that the first PC shows.
+### 1. Get the program
 
-PCs in the same network need nothing else, not even the internet. PCs in different networks need a server on the
-internet. One of the two people starts his own, which costs nothing, and gives its code to the other one: see
-[docs/server-setup.md](docs/server-setup.md).
+Both PCs need Windows 10 or 11 (64-bit) and the same version of DeskFerry.
 
-To reach your own PC while nobody is there, turn on "Unattended access" in its settings and choose an access
-password. It works while you are signed in to Windows on that PC.
+1. Download `DeskFerry.exe` from the [Releases](https://github.com/Rajesh-KS/DeskFerry/releases) page.
+   It is one file, and there is nothing to install.
+2. Start it on both PCs. The program is not signed, so Windows may say "Windows protected your PC". If your file is
+   from the page above, choose **More info**, then **Run anyway**.
+3. If Windows asks about the firewall, allow **private networks**.
+
+### 2. Connect two PCs in the same network
+
+This needs no account, no server and no internet.
+
+1. Both PCs must say **Ready to connect**.
+2. On your PC, type the ID of the other PC and press **Connect**.
+3. On the other PC, press **Accept**.
+4. On your PC, type the one-time password that the other PC shows.
+
+### 3. Connect two PCs in different networks
+
+Here a server on the internet has to introduce the two PCs to each other. **DeskFerry comes without a server, and
+nobody's account is in it.** One of the two people sets up a server in his own Cloudflare account. That is free and
+needs no credit card. The other person needs no account, only a code.
+
+**The person with the server does this once:**
+
+1. Make a free account at [Cloudflare](https://dash.cloudflare.com/sign-up) and one at
+   [GitHub](https://github.com/signup), if you have none.
+2. Press this button, sign in to **your own** Cloudflare account and connect your GitHub account:
+
+   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Rajesh-KS/DeskFerry/tree/main/cloud)
+3. Where the page asks for `SERVER_KEY`, make up a password for your server (12 to 100 characters). Keep it for step 5.
+   Leave everything else as it is and finish the setup.
+4. Open the address of your new server, for example `https://deskferry.NAME.workers.dev`. It must say **Ready.**
+5. In DeskFerry, open **Settings**, "Internet server", **Set up**. Type the address and the password, and press
+   **Save**. The bottom left then says **Online**.
+6. Press **Copy code for a friend** and send the code to the other person.
+
+**The other person does this once:**
+
+1. In DeskFerry, open **Settings**, "Internet server", **Set up**.
+2. Paste the code and press **Save**. The bottom left then says **Online**.
+
+From then on, connect as in part 2. The code contains the password of the server, so give it only to people who may use
+it. It does not open any PC.
+
+More about this, for example how to change the password and what is free per day: [docs/server-setup.md](docs/server-setup.md).
+
+### 4. Reach your own PC while nobody is there
+
+Turn on "Unattended access" in the settings of that PC and choose an access password. It works while you are signed in
+to Windows there.
 
 For the lock screen, signing in and administrator prompts, choose "Access while this PC is locked" in the settings.
 It installs a Windows service with an ID and a password of its own. The same window removes it completely.
 If you change the internet server or update DeskFerry, open that window and save it again.
+
+### If something does not work
+
+| What happens | What to do |
+| --- | --- |
+| Two PCs in the same network do not find each other | Allow DeskFerry for private networks in the Windows firewall, and set the network to "Private" in the Windows settings. A guest Wi-Fi often keeps PCs apart; then use an internet server. |
+| The other PC is offline | DeskFerry must be running there. In different networks, both PCs need the same internet server and must say "Online". |
+| "Wrong password for the internet server" | Paste the code again, or type the password that you chose as `SERVER_KEY`. |
+| The page of your server says "Not ready" | `SERVER_KEY` is missing, too short or still the example. See [docs/server-setup.md](docs/server-setup.md). |
+| The internet server stops working during the day | What is free per day may be used up. It starts again at midnight UTC, which is 5:30 in the morning in India. |
 
 ## Build
 
