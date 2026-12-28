@@ -1,3 +1,4 @@
+using System.Net.Http;
 using DeskFerry.Core;
 using DeskFerry.Core.Client;
 using DeskFerry.Core.Direct;
