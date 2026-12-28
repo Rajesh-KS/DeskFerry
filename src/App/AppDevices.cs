@@ -1,4 +1,5 @@
 using DeskFerry.Core;
+using DeskFerry.Core.Client;
 using DeskFerry.Core.Direct;
 using DeskFerry.Core.Lan;
 using DeskFerry.Core.Session;
@@ -14,6 +15,9 @@ public sealed record AppDevices(
 {
     /// <summary>To find PCs in the same network and to be found there. Without it only the internet server is used.</summary>
     public LanFinder? Network { get; init; }
+
+    /// <summary>To put an internet server into the account of the user.</summary>
+    public CloudSetup Cloud { get; init; } = new(new HttpClient { Timeout = TimeSpan.FromSeconds(30) });
 
     /// <summary>For the service: it never asks anybody, so only the access password opens it.</summary>
     public bool NeedsAccessPassword { get; init; }

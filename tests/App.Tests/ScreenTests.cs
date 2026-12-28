@@ -51,9 +51,9 @@ public class ScreenTests
 
         // Nobody's server is in the program. The settings show how to get one.
         mine.Model.Page = Page.Settings;
-        await mine.Expect("1b-no-server", ["None", "Set up"], ["Copy code for a friend", "Open the setup page"]);
+        await mine.Expect("1b-no-server", ["None", "Set up"], ["Copy code for a friend", "Open the Cloudflare page"]);
         await mine.Model.EditServer();
-        await mine.Expect("1c-own-server", ["You have a code from a friend", "Your own server, free", "Open the setup page", "Read all steps", "Save"], ["Copy code for a friend", "Use no internet server"]);
+        await mine.Expect("1c-own-server", ["You have a code from a friend", "Your own server, free", "Open the Cloudflare page", "Read all steps", "Set up my server", "Save"], ["Copy code for a friend", "Use no internet server"]);
         await mine.Model.EditServer();
         mine.Model.Page = Page.Home;
 

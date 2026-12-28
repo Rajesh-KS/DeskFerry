@@ -17,44 +17,52 @@ needs no account, only the code.
 
 ## Cloudflare, free
 
+DeskFerry does this for you. You need a free account at Cloudflare and nothing else.
+
 The server runs in **your own** account. Nobody else can see your account, and this repository contains no account and
 no server of anybody. The names on the pages of Cloudflare may differ a little from the ones here.
 
-1. Make a free account at [Cloudflare](https://dash.cloudflare.com/sign-up) and one at
-   [GitHub](https://github.com/signup), if you have none. The free plan is enough.
-2. Press this button, sign in to Cloudflare and connect your GitHub account when it asks. In DeskFerry, the button
-   "Open the setup page" does the same. It copies the folder `cloud` into a new repository of yours and starts it:
-
-   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Rajesh-KS/DeskFerry/tree/main/cloud)
-3. The page asks for `SERVER_KEY`. That is the password of your server: 12 to 100 characters that you make up.
-   The example that may stand there does not work, because everybody knows it. Leave the other fields as they are
-   and finish the setup. It takes a few minutes.
-4. Open the address that you get, for example `https://deskferry.NAME.workers.dev`. It must say "Ready."
-   If it says "Not ready", set the password as described below.
-5. In DeskFerry: **Settings**, "Internet server", **Set up**, type the address and the password, **Save**.
-   The bottom left then says "Online".
-6. Press **Copy code for a friend** and send it to the person with the other PC. There: **Settings**,
+1. Make a free account at [Cloudflare](https://dash.cloudflare.com/sign-up) and confirm your email address.
+2. In DeskFerry, open **Settings**, "Internet server", **Set up**, and press **Open the Cloudflare page**. If you had to
+   sign in first and another page opened, press the button again. It leads to
+   [this page](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=DeskFerry).
+3. The page makes a token: a key with which DeskFerry may set up the server. Its permissions are filled in already.
+   Press **Continue to summary**, then **Create token**, and copy the token. Cloudflare shows it only once.
+4. Paste the token in DeskFerry and press **Set up my server**. DeskFerry puts the server into your account, makes up a
+   password for it and waits until it answers. A new account needs a few minutes. The bottom left then says "Online".
+5. Press **Copy code for a friend** and send it to the person with the other PC. There: **Settings**,
    "Internet server", **Set up**, paste it, **Save**. That is needed only once.
 
 The code contains the password of the server. It does not open any PC: for that, the password of the PC is needed.
 
-**Set or change the password:** in the Cloudflare dashboard, open **Workers & Pages**, your server, **Settings**. Under
-"Variables and Secrets", add or edit `SERVER_KEY` with the type **Secret**, and press **Deploy**. Everybody with the old
-code is then locked out. Type the new password in DeskFerry and give the new code to those who may stay.
+**The token** may change the Workers of your account and read its settings, nothing else. DeskFerry sends it only to
+Cloudflare, uses it for this one setup and does not save it. Do not give it to anybody. You can delete it
+afterwards on the page [API tokens](https://dash.cloudflare.com/profile/api-tokens); the server keeps running.
 
-**Update the server:** your copy does not follow this repository. If a new version of DeskFerry needs a newer server,
-copy the new files of the folder `cloud` into your repository. Cloudflare then builds it again.
+**Lock somebody out:** make a new token, and in DeskFerry under "Internet server", **Change**, choose "Give my server a
+new password" and press **Set up my server**. Everybody with the old code is then locked out. Give the new code to those
+who may stay.
 
-**Without a GitHub account:** install [Node.js](https://nodejs.org), download this repository, and run this in its
-folder `cloud`. The second line opens the sign-in page of Cloudflare, the last one asks for the password:
+**Update the server:** if a new version of DeskFerry needs a newer server, do steps 2 to 4 again. The server keeps its
+address and password.
+
+**A second PC of your own** needs only the code, like a friend.
+
+**Remove the server:** in the Cloudflare dashboard, open **Workers & Pages**, `deskferry`, **Settings**, and delete it.
+
+**Without a token in DeskFerry:** you can also do it with [Node.js](https://nodejs.org). Download this repository and
+run this in its folder `cloud`. The second line opens the sign-in page of Cloudflare. The last one asks for a password;
+use 12 to 100 letters and digits:
 
     npm install
     npx wrangler login
     npx wrangler deploy
     npx wrangler secret put SERVER_KEY
 
-`NAME` is the same for everything in your account and everyone who uses your server can see it. You can change it
-on the page "Workers & Pages".
+The page of the server then says "Ready." Its code is `https://deskferry.NAME.workers.dev/#PASSWORD`.
+
+The address of the server is `https://deskferry.NAME.workers.dev`. `NAME` is the same for everything in your account, and
+everyone who uses your server can see it. If your account has no such name yet, DeskFerry makes one up.
 
 What is free there per day (December 2026): 100,000 requests and 13,000 GB-seconds. DeskFerry uses one object
 that sleeps when nobody talks, and 20 messages count as one request. An open app needs about 150 requests a day at
@@ -67,15 +75,20 @@ The numbers in `cloud/wrangler.jsonc` limit how many new IDs and connections one
 
 ## A Linux computer
 
-The program is `DeskFerry-server-linux-x64` (Intel or AMD) or `DeskFerry-server-linux-arm64`, from the latest CI run of the main branch:
-**Actions**, pick a run, then **Artifacts**. It needs no .NET. You need a VM with a public address, for example Ubuntu 24.04. Replace `VM-ADDRESS` below.
+You need a VM with a public address, for example Ubuntu 24.04, and on your PC the
+[.NET 10 SDK](https://dotnet.microsoft.com/download) to build the program. The VM needs no .NET. Download this
+repository and run this in its folder; use `linux-arm64` for a VM with an ARM processor:
+
+    dotnet publish src/ServerProgram/DeskFerry.ServerProgram.csproj -c Release -r linux-x64 --self-contained -p:PublishSingleFile=true -o publish
+
+Replace `VM-ADDRESS` below.
 
 1. In the control panel of the cloud company, allow incoming **TCP port 7443** and **UDP port 7443**.
    UDP is only used to tell a PC its public address, so that two PCs can connect directly. Without it
    everything still works, but more data goes through the server.
-2. Unzip the Linux artifact and copy the program to the VM:
+2. Copy the program to the VM:
 
-       scp -i KEY-FILE DeskFerry.Server ubuntu@VM-ADDRESS:
+       scp -i KEY-FILE publish/DeskFerry.Server ubuntu@VM-ADDRESS:
 
    `KEY-FILE` is the private SSH key that you got when you made the VM.
 

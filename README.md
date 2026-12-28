@@ -32,22 +32,18 @@ This needs no account, no server and no internet.
 ### 3. Connect two PCs in different networks
 
 Here a server on the internet has to introduce the two PCs to each other. **DeskFerry comes without a server, and
-nobody's account is in it.** One of the two people sets up a server in his own Cloudflare account. That is free and
-needs no credit card. The other person needs no account, only a code.
+nobody's account is in it.** One of the two people needs a free account at Cloudflare, without a credit card, and
+DeskFerry puts a server into it. The other person needs no account, only a code. Nobody needs a GitHub account.
 
 **The person with the server does this once:**
 
-1. Make a free account at [Cloudflare](https://dash.cloudflare.com/sign-up) and one at
-   [GitHub](https://github.com/signup), if you have none.
-2. Press this button, sign in to **your own** Cloudflare account and connect your GitHub account:
-
-   [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Rajesh-KS/DeskFerry/tree/main/cloud)
-3. Where the page asks for `SERVER_KEY`, make up a password for your server (12 to 100 characters). Keep it for step 5.
-   Leave everything else as it is and finish the setup.
-4. Open the address of your new server, for example `https://deskferry.NAME.workers.dev`. It must say **Ready.**
-5. In DeskFerry, open **Settings**, "Internet server", **Set up**. Type the address and the password, and press
-   **Save**. The bottom left then says **Online**.
-6. Press **Copy code for a friend** and send the code to the other person.
+1. Make a free account at [Cloudflare](https://dash.cloudflare.com/sign-up) and confirm your email address.
+2. In DeskFerry, open **Settings**, "Internet server", **Set up**, and press **Open the Cloudflare page**.
+   It is [this page](https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22workers_scripts%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22account_settings%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=DeskFerry).
+3. Everything is filled in there. Press **Continue to summary**, then **Create token**, and copy the token.
+4. Paste the token in DeskFerry and press **Set up my server**. After a few minutes at most, the bottom left says
+   **Online**.
+5. Press **Copy code for a friend** and send the code to the other person.
 
 **The other person does this once:**
 
@@ -57,7 +53,7 @@ needs no credit card. The other person needs no account, only a code.
 From then on, connect as in part 2. The code contains the password of the server, so give it only to people who may use
 it. It does not open any PC.
 
-More about this, for example how to change the password and what is free per day: [docs/server-setup.md](docs/server-setup.md).
+More about this, for example what the token may do, how to lock somebody out and what is free per day: [docs/server-setup.md](docs/server-setup.md).
 
 ### 4. Reach your own PC while nobody is there
 
@@ -74,8 +70,9 @@ If you change the internet server or update DeskFerry, open that window and save
 | --- | --- |
 | Two PCs in the same network do not find each other | Allow DeskFerry for private networks in the Windows firewall, and set the network to "Private" in the Windows settings. A guest Wi-Fi often keeps PCs apart; then use an internet server. |
 | The other PC is offline | DeskFerry must be running there. In different networks, both PCs need the same internet server and must say "Online". |
-| "Wrong password for the internet server" | Paste the code again, or type the password that you chose as `SERVER_KEY`. |
-| The page of your server says "Not ready" | `SERVER_KEY` is missing, too short or still the example. See [docs/server-setup.md](docs/server-setup.md). |
+| "Wrong password for the internet server" | The owner gave the server a new password. Ask for the new code and paste it. |
+| Cloudflare does not accept the token | Copy it again, or make a new one with the button in the settings. Cloudflare shows a token only once. |
+| Cloudflare says that your email address is not verified | Open the mail from Cloudflare, confirm the address, and press **Set up my server** again. |
 | The internet server stops working during the day | What is free per day may be used up. It starts again at midnight UTC, which is 5:30 in the morning in India. |
 
 ## Build

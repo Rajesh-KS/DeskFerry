@@ -45,11 +45,13 @@ public class MainViewModelTests : IAsyncLifetime
         public FakeInput Input { get; } = new();
         public FakeClipboard Clipboard { get; } = new();
         public FakeSound Sound { get; } = new();
+        public FakeCloudflare Cloudflare { get; } = new();
         public string Folder => folder;
 
         public MainViewModel App => _app ??= new(DeviceKey.Create(), new AppSettings(folder), new AppDevices("TEST\u202EPC", Path.Combine(folder, "received"), () => Screen, new FakeCodec(), new FakeVideo(), Input, Clipboard, Sound, server => new UdpNetwork(server), new FakeSecrets(), new FakeStartup())
         {
             NeedsAccessPassword = isService,
+            Cloud = Cloudflare.Setup("workers.invalid"),
             Limit = isService ? Permissions.Screen | Permissions.Control | Permissions.CtrlAltDel : Permissions.All,
         }, action =>
         {
@@ -59,7 +61,11 @@ public class MainViewModelTests : IAsyncLifetime
         }, passwordTime);
 
         public Task Until(Func<MainViewModel, bool> condition, string what) =>
-            Wait.Until(() => Task.FromResult(condition(App)), what);
+            Wait.Until(() =>
+            {
+                lock (_ui) // in the app only the UI thread looks at the view model
+                    return Task.FromResult(condition(App));
+            }, what);
     }
 
     private Pc NewPc(TimeSpan? passwordTime = null, string? folder = null, bool isService = false)
@@ -179,10 +185,10 @@ public class MainViewModelTests : IAsyncLifetime
         pc.App.ServerCode = "https://ferry.invalid";
         await pc.App.SaveServerAsync();
         Assert.Contains("password", pc.App.ServerCodeError);
-        pc.App.ServerKey = "too short";
+        pc.App.ServerCode = "https://ferry.invalid/#too-short";
         await pc.App.SaveServerAsync();
         Assert.Contains("12", pc.App.ServerCodeError);
-        pc.App.ServerKey = " my-server-password ";
+        pc.App.ServerCode = " https://ferry.invalid/#my-server-password ";
         await pc.App.SaveServerAsync();
         Assert.Null(pc.App.ServerCodeError);
 
@@ -192,7 +198,7 @@ public class MainViewModelTests : IAsyncLifetime
         Assert.Equal("Change", pc.App.ServerButtonText);
         Assert.DoesNotContain("my-server-password", File.ReadAllText(Path.Combine(_folder.File("pc0"), "settings.json")));
         await pc.App.EditServer();
-        Assert.Equal(("https://ferry.invalid/", ""), (pc.App.ServerCode, pc.App.ServerKey)); // not shown again
+        Assert.Equal("https://ferry.invalid/", pc.App.ServerCode); // not shown again
         await pc.App.SaveServerAsync();
         Assert.Equal("https://ferry.invalid/#my-server-password", pc.App.UsedServerCode); // and not lost either
 
@@ -209,6 +215,62 @@ public class MainViewModelTests : IAsyncLifetime
         friend.App.ServerCode = "https://other.invalid";
         await friend.App.SaveServerAsync();
         Assert.Contains("password", friend.App.ServerCodeError);
+    }
+
+    /// <summary>All that somebody needs for a server of his own is an account at Cloudflare.</summary>
+    [Fact]
+    public async Task A_token_is_enough_to_get_an_own_server_and_is_not_saved()
+    {
+        var pc = NewPc();
+        await pc.App.StartAsync();
+        await pc.App.EditServer();
+        pc.App.CloudToken = "hello";
+        await pc.App.SetUpServerAsync();
+        Assert.Contains("token", pc.App.ServerCodeError);
+        Assert.Empty(pc.Cloudflare.Requests);
+
+        pc.App.CloudToken = $" {FakeCloudflare.Token} ";
+        await pc.App.SetUpServerAsync();
+        Assert.Null(pc.App.ServerCodeError);
+        Assert.Equal($"deskferry.{pc.Cloudflare.Subdomain}.workers.invalid", pc.App.ServerText);
+        Assert.StartsWith($"https://{pc.App.ServerText}/#", pc.App.UsedServerCode);
+        Assert.False(pc.App.IsEditingServer);
+        Assert.False(pc.App.IsSettingUpServer);
+        Assert.Equal("", pc.App.CloudToken);
+        foreach (var file in Directory.EnumerateFiles(pc.Folder, "*", SearchOption.AllDirectories))
+            Assert.DoesNotContain(FakeCloudflare.Token[5..], File.ReadAllText(file));
+
+        // The same again only updates the server. A new password comes only when it is wanted.
+        var code = pc.App.UsedServerCode;
+        pc.Cloudflare.MigrationTag = "v1";
+        pc.App.CloudToken = FakeCloudflare.Token;
+        await pc.App.SetUpServerAsync();
+        Assert.Equal(code, pc.App.UsedServerCode);
+        pc.App.WantsNewServerPassword = true;
+        pc.App.CloudToken = FakeCloudflare.Token;
+        await pc.App.SetUpServerAsync();
+        Assert.NotEqual(code, pc.App.UsedServerCode);
+        Assert.False(pc.App.WantsNewServerPassword);
+    }
+
+    [Fact]
+    public async Task A_server_that_another_pc_made_is_replaced_only_after_a_second_yes()
+    {
+        var pc = NewPc();
+        pc.Cloudflare.Subdomain = "example";
+        pc.Cloudflare.MigrationTag = "v1";
+        await pc.App.StartAsync();
+        await pc.App.EditServer();
+        pc.App.CloudToken = FakeCloudflare.Token;
+        await pc.App.SetUpServerAsync();
+        Assert.Contains("already", pc.App.ServerCodeError);
+        Assert.True(pc.App.IsEditingServer);
+        Assert.False(pc.App.CanShareServer);
+        Assert.Null(pc.Cloudflare.Metadata);
+
+        await pc.App.SetUpServerAsync();
+        Assert.Null(pc.App.ServerCodeError);
+        Assert.Equal("deskferry.example.workers.invalid", pc.App.ServerText);
     }
 
     [Fact]
@@ -369,7 +431,11 @@ public class MainViewModelTests : IAsyncLifetime
     {
         var (controller, host) = await InSession();
         host.Screen.Colour = 77;
-        Assert.Equal(77, (await NextFrame(controller)).Parts[0].Pixels[0]);
+        while ((await NextFrame(controller)).Parts[0].Pixels[0] != 77)
+        {
+            // A frame with the colour from before was still on its way.
+        }
+
         await controller.Until(a => a.Remote!.CanControl, "control");
         await controller.App.Remote!.Send(new MouseMove(0, 3, 4));
         await host.Until(_ => host.Input.Done.Count == 1, "the mouse move");
@@ -612,6 +678,7 @@ public class MainViewModelTests : IAsyncLifetime
         await Enter(mine, home.App.Password + home.App.Password);
         Assert.Contains("4 tries left", mine.App.PasswordError);
         Assert.Equal(Stage.Unattended, home.App.Stage);
+        await home.Until(a => a.WrongTries.Count > 0, "the note on the host"); // it answers before it writes it down
         var wrong = Assert.Single(home.App.WrongTries);
         Assert.Equal((mine.App.MyId, true), (wrong.PeerId, wrong.WasAccessPassword));
     }
@@ -770,7 +837,7 @@ public class MainViewModelTests : IAsyncLifetime
         Assert.Null(host.Sound.System); // only when he asks
         controller.App.IsSoundOn = true;
         await host.Until(a => a.SoundText == "They hear the sound of this PC", "the information");
-        Assert.NotNull(host.Sound.System);
+        await host.Until(_ => host.Sound.System is not null, "the recording"); // it starts a moment after the text
         Assert.False(host.App.CanListen);
     }
 

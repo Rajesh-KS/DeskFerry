@@ -8,4 +8,9 @@
     <!-- Opus, the audio codec (BSD license) -->
     <PackageReference Include="Concentus" Version="2.2.2" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The internet server, which the app can put into the user's own Cloudflare account -->
+    <EmbeddedResource Include="..\..\cloud\server.js" LogicalName="server.js" />
+    <EmbeddedResource Include="..\..\cloud\wrangler.jsonc" LogicalName="wrangler.jsonc" />
+  </ItemGroup>
 </Project>

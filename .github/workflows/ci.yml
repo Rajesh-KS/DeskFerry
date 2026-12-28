@@ -106,10 +106,14 @@ jobs:
         working-directory: cloud
       - run: npm run check
         working-directory: cloud
+      - name: The server in the app is built from the current code
+        run: npm run build && git diff --exit-code -- server.js
+        working-directory: cloud
       - run: dotnet build tests/Server.Tests/DeskFerry.Server.Tests.csproj -c Release
+      # The very file that DeskFerry puts into the account of its user.
       - name: The real client against the server in the engine of Cloudflare
         run: |
-          (cd cloud && npx wrangler dev --ip 127.0.0.1 --port 8787 --var SERVER_KEY:test-server-password --var NEW_IDS_PER_HOUR:100000 --var CONNECTIONS_PER_ADDRESS:1000 > ../wrangler.log 2>&1 &)
+          (cd cloud && npx wrangler dev server.js --no-bundle --ip 127.0.0.1 --port 8787 --var SERVER_KEY:test-server-password --var NEW_IDS_PER_HOUR:100000 --var CONNECTIONS_PER_ADDRESS:1000 > ../wrangler.log 2>&1 &)
           timeout 60 bash -c 'until curl -fs http://127.0.0.1:8787/; do sleep 1; done' || { cat wrangler.log; exit 1; }
           dotnet test tests/Server.Tests/DeskFerry.Server.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~CloudTests" --logger "console;verbosity=detailed"
         env:

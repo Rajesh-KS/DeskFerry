@@ -18,6 +18,7 @@ public class NetworkTests : IAsyncLifetime
 {
     private readonly TempFolder _folder = new();
     private readonly List<MainViewModel> _apps = [];
+    private readonly Dictionary<MainViewModel, Lock> _uis = [];
     private readonly IPEndPoint[] _network = [.. Enumerable.Range(0, 4).Select(_ => new IPEndPoint(IPAddress.Loopback, FreePort()))];
 
     public Task InitializeAsync() => Task.CompletedTask;
@@ -44,6 +45,7 @@ public class NetworkTests : IAsyncLifetime
             return Task.CompletedTask;
         });
         _apps.Add(app);
+        _uis[app] = ui;
         server ??= internet is null ? null : $"127.0.0.1:{internet.Port}#{internet.Fingerprint}";
         app.ServerCode = server ?? "";
         await (server is null ? app.StartAsync() : app.SaveServerAsync());
@@ -54,11 +56,18 @@ public class NetworkTests : IAsyncLifetime
 
     private RelayServer Internet() => RelayServer.Start(new ServerOptions { DataFolder = null, Port = 0, ConnectionsPerMinute = 1000, NewDevicesPerHour = 1000 });
 
+    /// <summary>In the app only the UI thread looks at the view model. Here the lock stands for it.</summary>
+    private bool Look(MainViewModel app, Func<MainViewModel, bool> condition)
+    {
+        lock (_uis[app])
+            return condition(app);
+    }
+
     private async Task Until(MainViewModel app, Func<MainViewModel, bool> condition, string what)
     {
         try
         {
-            await Wait.Until(() => Task.FromResult(condition(app)), what);
+            await Wait.Until(() => Task.FromResult(Look(app, condition)), what);
         }
         catch (TimeoutException)
         {

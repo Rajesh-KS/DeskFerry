@@ -37,18 +37,26 @@ public class RepositoryTests
     [Theory]
     [InlineData("README.md")]
     [InlineData("docs/server-setup.md")]
-    public void The_guides_lead_to_the_same_setup_page_as_the_app(string guide)
+    public void The_guides_need_only_an_account_at_Cloudflare(string guide)
     {
-        Assert.Contains(ProductInfo.ServerSetupPage, File.ReadAllText(Path.Combine(Root, guide)));
+        var text = File.ReadAllText(Path.Combine(Root, guide));
+        Assert.Contains(ProductInfo.ServerSetupPage, text);
+        Assert.DoesNotContain("github.com/signup", text);
+        Assert.DoesNotContain("deploy.workers.cloudflare.com", text);
     }
 
     [Fact]
-    public void The_links_of_the_app_lead_to_things_that_exist()
+    public void The_links_of_the_app_lead_to_the_right_places()
     {
-        const string main = "https://github.com/Rajesh-KS/DeskFerry/";
-        var folder = Regex.Match(ProductInfo.ServerSetupPage, $@"^https://deploy\.workers\.cloudflare\.com/\?url={Regex.Escape(main)}tree/main/(.+)$");
-        Assert.True(File.Exists(Path.Combine(Root, folder.Groups[1].Value, "wrangler.jsonc")));
-        Assert.StartsWith(main + "blob/main/", ProductInfo.ServerGuide);
-        Assert.True(File.Exists(Path.Combine(Root, ProductInfo.ServerGuide[(main + "blob/main/").Length..])));
+        const string main = "https://github.com/Rajesh-KS/DeskFerry/blob/main/";
+        Assert.StartsWith(main, ProductInfo.ServerGuide);
+        Assert.True(File.Exists(Path.Combine(Root, ProductInfo.ServerGuide[main.Length..])));
+
+        // https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/
+        var page = new Uri(ProductInfo.ServerSetupPage);
+        Assert.Equal("https://dash.cloudflare.com/profile/api-tokens", page.GetLeftPart(UriPartial.Path));
+        var values = page.Query.TrimStart('?').Split('&').Select(v => v.Split('=')).ToDictionary(v => v[0], v => Uri.UnescapeDataString(v[1]));
+        Assert.Equal("""[{"key":"workers_scripts","type":"edit"},{"key":"account_settings","type":"read"}]""", values["permissionGroupKeys"]);
+        Assert.Equal(("*", "all", "DeskFerry"), (values["accountId"], values["zoneId"], values["name"]));
     }
 }

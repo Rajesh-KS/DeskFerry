@@ -14,3 +14,4 @@ TestResults/
 node_modules/
 .wrangler/
 .dev.vars
+cloud/dist/

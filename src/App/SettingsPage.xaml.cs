@@ -19,7 +19,14 @@ public partial class SettingsPage : UserControl
         DataContextChanged += (_, e) =>
         {
             if (e.NewValue is MainViewModel model)
+            {
                 model.Settings.PropertyChanged += Follow;
+                model.PropertyChanged += (_, change) =>
+                {
+                    if (change.PropertyName == nameof(MainViewModel.CloudToken) && Token.Password != model.CloudToken)
+                        Token.Password = model.CloudToken;
+                };
+            }
         };
         IsVisibleChanged += (_, _) => ShowLockedAccess();
     }
@@ -37,6 +44,12 @@ public partial class SettingsPage : UserControl
             settings.NewPassword = First.Password;
         else
             settings.Repeated = Second.Password;
+    }
+
+    private void TypedToken(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel model)
+            model.CloudToken = Token.Password;
     }
 
     private void Follow(object? sender, PropertyChangedEventArgs e)

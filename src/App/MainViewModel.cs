@@ -101,6 +101,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         [
             SaveServerCommand = new Command(SaveServerAsync),
             EditServerCommand = new Command(EditServer),
+            SetUpServerCommand = new Command(SetUpServerAsync, () => !IsSettingUpServer),
             NoServerCommand = new Command(UseNoServerAsync, () => _settings.Now.InternetServer is not null),
             SaveDeviceCommand = new Command(SaveDevice, () => CanSaveDevice),
             RetryCommand = new Command(RestartAsync, () => _link.State == LinkState.Stopped),
@@ -128,6 +129,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public Command SaveDeviceCommand { get; }
     public Command SaveServerCommand { get; }
     public Command EditServerCommand { get; }
+    public Command SetUpServerCommand { get; }
     public Command NoServerCommand { get; }
     public Command RetryCommand { get; }
     public Command CheckCommand { get; }
@@ -161,8 +163,13 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     /// <summary>The address or the whole code that the user types or pastes.</summary>
     public string ServerCode { get => field; set => Set(ref field, value); } = "";
 
-    /// <summary>The password of the server, if it is not in the code.</summary>
-    public string ServerKey { get => field; set => Set(ref field, value); } = "";
+    /// <summary>Lets DeskFerry put a server into the Cloudflare account of the user. It is never saved.</summary>
+    public string CloudToken { get => field; set => Set(ref field, value); } = "";
+    public bool WantsNewServerPassword { get => field; set => Set(ref field, value); }
+    public bool IsSettingUpServer { get => field; private set => Set(ref field, value); }
+    public string? SetupText { get => field; private set => Set(ref field, value); }
+    private string? _replacing; // the token with which the user was told that a server would get a new password
+
     public string? ServerCodeError { get => field; private set => Set(ref field, value); }
     public bool IsEditingServer { get => field; private set => Set(ref field, value); }
 
@@ -367,15 +374,13 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
         if (!ServerAddress.TryParse(ServerCode, out var address))
         {
-            ServerCodeError = "This is not the address of a server. It looks like https://name or address:7443#long-code.";
+            ServerCodeError = "This is not the code of a server. It looks like https://name/#password or address:7443#long-code.";
             return;
         }
 
         if (address.Web is not null)
         {
-            var typed = ServerKey.Trim();
-            var saved = InternetServer is { } used && used.Web == address.Web ? used.Key : null;
-            var key = address.Key ?? (typed.Length > 0 ? typed : saved) ?? "";
+            var key = address.Key ?? (InternetServer is { } used && used.Web == address.Web ? used.Key : null) ?? "";
             if (ServerAddress.KeyProblem(key) is { } problem)
             {
                 ServerCodeError = problem;
@@ -387,6 +392,47 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
         if (SaveServer(address))
             await RestartAsync();
+    }
+
+    /// <summary>Puts a server into the user's own account at Cloudflare and uses it.</summary>
+    public async Task SetUpServerAsync()
+    {
+        if (CloudSetup.FindToken(CloudToken) is not { } token)
+        {
+            ServerCodeError = "Paste the token here that Cloudflare shows after \"Create token\".";
+            return;
+        }
+
+        ServerCodeError = null;
+        IsSettingUpServer = true;
+        try
+        {
+            var server = await _devices.Cloud.RunAsync(token, InternetServer, WantsNewServerPassword || token == _replacing, text => SetupText = text);
+            if (!SaveServer(server.Address))
+                return;
+            CloudToken = "";
+            WantsNewServerPassword = false;
+            await RestartAsync();
+            if (!server.Answers)
+            {
+                IsEditingServer = true;
+                ServerCodeError = "The server is in your account now, but it does not answer yet. A new address can take some minutes. DeskFerry keeps trying.";
+            }
+        }
+        catch (CloudSetupException e) when (e.Problem == CloudProblem.ServerExists)
+        {
+            _replacing = token;
+            ServerCodeError = "Your account has a DeskFerry server already. To use it here, press \"Copy code for a friend\" on your other PC and paste the code above. If you do not have the code anymore, press \"Set up my server\" again: the server then gets a new password, and all other PCs need the new code.";
+        }
+        catch (CloudSetupException e)
+        {
+            ServerCodeError = e.Message;
+        }
+        finally
+        {
+            IsSettingUpServer = false;
+            SetupText = null;
+        }
     }
 
     private async Task UseNoServerAsync()
@@ -409,7 +455,6 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
 
         ServerCodeError = null;
-        ServerKey = "";
         IsEditingServer = false;
         return true;
     }
@@ -417,7 +462,8 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public Task EditServer()
     {
         ServerCode = InternetServer is { } server ? (server with { Key = null }).Code : "";
-        ServerKey = "";
+        CloudToken = "";
+        WantsNewServerPassword = false;
         ServerCodeError = null;
         IsEditingServer = !IsEditingServer;
         return Task.CompletedTask;
@@ -666,8 +712,14 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         Changed(nameof(SoundText));
     }
 
+    /// <summary>Can come from any thread. A session may just be opening on the one of the UI.</summary>
     public async ValueTask DisposeAsync()
     {
+        await _onUi(() =>
+        {
+            if (Stage != Stage.Idle)
+                BecomeIdle("The connection was closed.");
+        });
         await StopLinesAsync();
     }
 

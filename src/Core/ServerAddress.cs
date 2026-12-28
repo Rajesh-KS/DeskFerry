@@ -29,7 +29,7 @@ public sealed record ServerAddress(string Host, int Port, string? Fingerprint)
     /// <summary>What is wrong with a password for a server, or null.</summary>
     public static string? KeyProblem(string key) => key.Trim().Length switch
     {
-        0 => "Type the password of the server, too.",
+        0 => "The password of the server is missing. A code looks like https://name/#password.",
         < ShortestKey => $"The password of a server has at least {ShortestKey} characters.",
         > LongestKey => $"The password of a server has at most {LongestKey} characters.",
         _ => null,

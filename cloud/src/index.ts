@@ -22,20 +22,18 @@ export default {
   async fetch(request, env): Promise<Response> {
     if (new URL(request.url).pathname !== "/") return new Response("Not found", { status: 404 });
     const problem = keyProblem(env.SERVER_KEY);
-    if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
-      return new Response(`DeskFerry server, protocol ${VERSION}\n${problem ? `Not ready: ${problem}\n` : "Ready.\n"}`);
-    if (problem || !(await knowsKey(request, env.SERVER_KEY!))) return new Response("Wrong server password", { status: 401 });
+    const isApp = request.headers.get("Upgrade")?.toLowerCase() === "websocket";
+    // DeskFerry asks this page with its password, to see whether a new password is in use already.
+    if ((isApp || request.headers.has("Authorization")) && (problem || !(await knowsKey(request, env.SERVER_KEY!))))
+      return new Response("Wrong server password", { status: 401 });
+    if (!isApp) return new Response(`DeskFerry server, protocol ${VERSION}\n${problem ? `Not ready: ${problem}\n` : "Ready.\n"}`);
     return env.FERRY.getByName("all").fetch(request);
   },
 } satisfies ExportedHandler<Env>;
 
-/** What stands in .dev.vars.example is public, so it must never open a server. */
-const EXAMPLE_KEY = "change-me-to-your-own-password";
-
 function keyProblem(key: string | undefined): string | undefined {
   const length = (key ?? "").trim().length;
   return length === 0 ? "the secret SERVER_KEY is missing."
-    : key!.trim() === EXAMPLE_KEY ? "SERVER_KEY is still the example. Choose a password of your own."
     : length < 12 || length > 100 ? "SERVER_KEY must have 12 to 100 characters."
     : undefined;
 }
