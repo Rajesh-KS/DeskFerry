@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "deskferry",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "FERRY", "class_name": "Ferry" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Ferry"] }],
+  // For one internet address, except the last one, which is for all together.
+  "vars": { "NEW_IDS_PER_HOUR": "10", "CONNECTIONS_PER_ADDRESS": "20", "NEW_IDS_PER_DAY": "5000" },
+  // Nothing about users is written down.
+  "observability": { "enabled": false }
+}

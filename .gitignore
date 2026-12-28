@@ -1,0 +1,17 @@
+bin/
+obj/
+publish/
+TestResults/
+.vs/
+*.user
+
+# never commit secrets or keys
+.env
+*.pfx
+*.pem
+*.key
+
+node_modules/
+.wrangler/
+.dev.vars
+cloud/dist/
