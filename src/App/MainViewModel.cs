@@ -101,7 +101,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         [
             SaveServerCommand = new Command(SaveServerAsync),
             EditServerCommand = new Command(EditServer),
-            UsualServerCommand = new Command(UseUsualServerAsync, () => _settings.Now.InternetServer is not null),
+            NoServerCommand = new Command(UseNoServerAsync, () => _settings.Now.InternetServer is not null),
             SaveDeviceCommand = new Command(SaveDevice, () => CanSaveDevice),
             RetryCommand = new Command(RestartAsync, () => _link.State == LinkState.Stopped),
             CheckCommand = new Command(CheckPartnerAsync, () => DeviceId.TryParse(PartnerId, out _)),
@@ -128,7 +128,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public Command SaveDeviceCommand { get; }
     public Command SaveServerCommand { get; }
     public Command EditServerCommand { get; }
-    public Command UsualServerCommand { get; }
+    public Command NoServerCommand { get; }
     public Command RetryCommand { get; }
     public Command CheckCommand { get; }
     public Command ConnectCommand { get; }
@@ -158,14 +158,25 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     // The network. The user does not have to care about servers; the settings show the one on the internet.
 
-    /// <summary>What the user types or pastes.</summary>
+    /// <summary>The address or the whole code that the user types or pastes.</summary>
     public string ServerCode { get => field; set => Set(ref field, value); } = "";
+
+    /// <summary>The password of the server, if it is not in the code.</summary>
+    public string ServerKey { get => field; set => Set(ref field, value); } = "";
     public string? ServerCodeError { get => field; private set => Set(ref field, value); }
     public bool IsEditingServer { get => field; private set => Set(ref field, value); }
 
-    /// <summary>The server for PCs in other networks. Can be empty.</summary>
-    public string UsedServerCode => _settings.Now.InternetServer ?? ProductInfo.InternetServer;
-    public string ServerText => _settings.Now.InternetServer ?? (ProductInfo.InternetServer.Length > 0 ? "The server of DeskFerry" : "None yet: only PCs in the same network");
+    /// <summary>The server for PCs in other networks, from the settings.</summary>
+    private ServerAddress? InternetServer => !ServerAddress.TryParse(_settings.Now.InternetServer, out var address) ? null
+        : _settings.Now.InternetServerKey is { } key ? address with { Key = _devices.Secrets.Unprotect(key) }
+        : address;
+
+    /// <summary>All that a friend needs to use the same server. Empty without a server. It contains the password.</summary>
+    public string UsedServerCode => InternetServer?.Code ?? "";
+    public bool CanShareServer => InternetServer is not null;
+    public string ServerText => InternetServer is not { } server ? "None"
+        : server.Web is { } web ? web.Authority
+        : $"{server.Host}:{server.Port}";
 
     private LinkChanged _link = new(LinkState.Connecting);
 
@@ -185,6 +196,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         { Problem: LinkProblem.WrongVersion } => "The app and the internet server have different versions.",
         { Problem: LinkProblem.Replaced } => "DeskFerry is already open with this ID somewhere else.",
         { Problem: LinkProblem.LoginFailed } => "The internet server refused this PC.",
+        { Problem: LinkProblem.WrongServerKey } => "Wrong password for the internet server. Change it in the settings.",
         _ when IsReady => "This network only",
         { Problem: LinkProblem.TooMany } => "The server is limiting this network. Trying again…",
         { Problem: LinkProblem.ServerProblem } => "The server has a problem. Trying again…",
@@ -197,7 +209,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     public string LinkHint => IsOnline ? "This PC can connect with any PC that is online."
         : _link.State == LinkState.Connecting ? ""
         : !IsReady ? ""
-        : UsedServerCode.Length == 0 ? "PCs in the same network can connect."
+        : !CanShareServer ? "PCs in the same network can connect. For other networks, set an internet server in the settings."
         : "PCs in the same network can connect. The internet server does not answer.";
 
     // This PC
@@ -341,7 +353,6 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
 
     public async Task StartAsync()
     {
-        ServerCode = _settings.Now.InternetServer ?? "";
         await RestartAsync();
     }
 
@@ -349,7 +360,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
     {
         if (ServerCode.Trim().Length == 0)
         {
-            await UseUsualServerAsync();
+            await UseNoServerAsync();
             return;
         }
 
@@ -359,25 +370,36 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             return;
         }
 
-        if (!SaveServer(address.ToString()))
-            return;
-        ServerCode = address.ToString();
-        await RestartAsync();
+        if (address.Web is not null)
+        {
+            var typed = ServerKey.Trim();
+            var saved = InternetServer is { } used && used.Web == address.Web ? used.Key : null;
+            var key = address.Key ?? (typed.Length > 0 ? typed : saved) ?? "";
+            if (ServerAddress.KeyProblem(key) is { } problem)
+            {
+                ServerCodeError = problem;
+                return;
+            }
+
+            address = address with { Key = key };
+        }
+
+        if (SaveServer(address))
+            await RestartAsync();
     }
 
-    private async Task UseUsualServerAsync()
+    private async Task UseNoServerAsync()
     {
-        if (!SaveServer(null))
-            return;
-        ServerCode = "";
-        await RestartAsync();
+        if (SaveServer(null))
+            await RestartAsync();
     }
 
-    private bool SaveServer(string? server)
+    private bool SaveServer(ServerAddress? server)
     {
         try
         {
-            _settings.Change(s => s with { InternetServer = server });
+            var key = server?.Key is { } secret ? _devices.Secrets.Protect(secret) : null;
+            _settings.Change(s => s with { InternetServer = server?.ToString(), InternetServerKey = key });
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -386,13 +408,15 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         }
 
         ServerCodeError = null;
+        ServerKey = "";
         IsEditingServer = false;
         return true;
     }
 
     public Task EditServer()
     {
-        ServerCode = _settings.Now.InternetServer ?? "";
+        ServerCode = InternetServer is { } server ? (server with { Key = null }).Code : "";
+        ServerKey = "";
         ServerCodeError = null;
         IsEditingServer = !IsEditingServer;
         return Task.CompletedTask;
@@ -489,7 +513,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             line ??= IsOnline ? _net : null;
             _line = line;
             if (line is null)
-                BecomeIdle(UsedServerCode.Length == 0
+                BecomeIdle(!CanShareServer
                     ? $"{id} is not in this network."
                     : $"{id} is not in this network, and the internet server does not answer.");
         });
@@ -724,7 +748,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
             _home.Start(ShowMistakeAsync);
         }
 
-        if (ServerAddress.TryParse(UsedServerCode, out var address))
+        if (InternetServer is { } address)
         {
             SetLink(new LinkChanged(LinkState.Connecting));
             _net = new Line(address, _key, _me, ReceiveAsync);
@@ -1166,7 +1190,7 @@ public sealed class MainViewModel : Observable, IAsyncDisposable
         IsInNetwork = LanFinder.HasBroadcast;
         if (link.State != LinkState.Online)
             PartnerStatus = "";
-        foreach (var name in (string[])[nameof(IsOnline), nameof(IsStopped), nameof(IsReady), nameof(LinkText), nameof(LinkHint), nameof(ServerText)])
+        foreach (var name in (string[])[nameof(IsOnline), nameof(IsStopped), nameof(IsReady), nameof(LinkText), nameof(LinkHint), nameof(ServerText), nameof(CanShareServer)])
             Changed(name);
         if (link.State is LinkState.Online or LinkState.Stopped)
             _ = CheckPartnerAsync();

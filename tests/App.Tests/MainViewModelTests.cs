@@ -162,9 +162,51 @@ public class MainViewModelTests : IAsyncLifetime
         await again.App.StartAsync();
         await again.Until(a => a.IsOnline, "online after the next start");
 
-        again.App.UsualServerCommand.Execute(null);
-        await again.Until(a => !a.IsOnline, "the usual server, which does not exist yet");
+        again.App.NoServerCommand.Execute(null);
+        await again.Until(a => !a.IsOnline && a.LinkText != "Connecting…", "no server");
         Assert.Null(new AppSettings(_folder.File("pc0")).Now.InternetServer);
+        Assert.Equal("None", again.App.ServerText);
+    }
+
+    [Fact]
+    public async Task The_password_of_an_internet_server_is_asked_for_kept_secret_and_shared_as_one_code()
+    {
+        var pc = NewPc();
+        await pc.App.StartAsync();
+        Assert.False(pc.App.CanShareServer);
+        await pc.App.EditServer();
+        pc.App.ServerCode = "https://ferry.invalid";
+        await pc.App.SaveServerAsync();
+        Assert.Contains("password", pc.App.ServerCodeError);
+        pc.App.ServerKey = "too short";
+        await pc.App.SaveServerAsync();
+        Assert.Contains("12", pc.App.ServerCodeError);
+        pc.App.ServerKey = " my-server-password ";
+        await pc.App.SaveServerAsync();
+        Assert.Null(pc.App.ServerCodeError);
+
+        Assert.Equal("ferry.invalid", pc.App.ServerText);
+        Assert.Equal("https://ferry.invalid/#my-server-password", pc.App.UsedServerCode);
+        Assert.True(pc.App.CanShareServer);
+        Assert.DoesNotContain("my-server-password", File.ReadAllText(Path.Combine(_folder.File("pc0"), "settings.json")));
+        await pc.App.EditServer();
+        Assert.Equal(("https://ferry.invalid/", ""), (pc.App.ServerCode, pc.App.ServerKey)); // not shown again
+        await pc.App.SaveServerAsync();
+        Assert.Equal("https://ferry.invalid/#my-server-password", pc.App.UsedServerCode); // and not lost either
+
+        // A friend pastes only the code.
+        var friend = NewPc();
+        await friend.App.StartAsync();
+        friend.App.ServerCode = pc.App.UsedServerCode;
+        await friend.App.SaveServerAsync();
+        Assert.Null(friend.App.ServerCodeError);
+        Assert.Equal(pc.App.UsedServerCode, friend.App.UsedServerCode);
+
+        // Another server does not get the old password.
+        await friend.App.EditServer();
+        friend.App.ServerCode = "https://other.invalid";
+        await friend.App.SaveServerAsync();
+        Assert.Contains("password", friend.App.ServerCodeError);
     }
 
     [Fact]

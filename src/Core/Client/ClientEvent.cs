@@ -29,6 +29,9 @@ public enum LinkProblem
     /// <summary>The same device key logged in somewhere else.</summary>
     Replaced,
 
+    /// <summary>The password of the server is wrong or missing.</summary>
+    WrongServerKey,
+
     /// <summary>Another PC has the ID.</summary>
     IdTaken,
 }

@@ -13,5 +13,12 @@
     "@cloudflare/workers-types": "^5.20261223.1",
     "typescript": "^7.1.2",
     "wrangler": "^4.177.0"
+  },
+  "cloudflare": {
+    "bindings": {
+      "SERVER_KEY": {
+        "description": "The password of **your** server: 12 to 100 characters, not the example. DeskFerry asks for it once. Only people who get it from you can use your server."
+      }
+    }
   }
 }

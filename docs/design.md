@@ -22,6 +22,8 @@ There will never be a hidden mode. When someone is connected, the host always se
 - No PC ever depends on a third one. In one network, PCs find each other by their ID, and the app of the PC
   that is called contains the small server for that call. Between networks a server on the internet is needed;
   it runs on the free plan of Cloudflare, or on any Linux computer.
+- DeskFerry has no server of its own for everybody. Everybody brings his own and gives its code, which contains
+  a password, to the people who may use it. So nobody uses up what is free for someone else.
 - A PC makes its ID from its key, so it has the same ID with and without the internet.
 
 ## Security rules

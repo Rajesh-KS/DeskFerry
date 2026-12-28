@@ -68,9 +68,35 @@ public class ServerAddressTests
         Assert.Equal(saved, address!.ToString());
         Assert.Equal(new Uri(saved), address.Web);
         Assert.Null(address.Fingerprint);
+        Assert.Null(address.Key);
         Assert.True(ServerAddress.TryParse(saved, out var again));
         Assert.Equal(address, again);
     }
+
+    [Fact]
+    public void A_server_on_the_web_has_a_password_that_travels_in_its_code()
+    {
+        Assert.True(ServerAddress.TryParse("https://ferry.example.workers.dev/", out var address));
+        var full = address! with { Key = "my secret # 100% नमस्ते" };
+        Assert.DoesNotContain("secret", full.ToString()); // safe to show and to write down
+        Assert.True(full.Code.StartsWith("https://ferry.example.workers.dev/#", StringComparison.Ordinal));
+        Assert.DoesNotContain(" ", full.Code);
+        Assert.True(ServerAddress.TryParse(full.Code, out var again));
+        Assert.Equal(full, again);
+        Assert.Equal("my secret # 100% नमस्ते", again!.Key);
+        Assert.Equal(address.ToString(), full.ToString());
+
+        // The server in the folder "cloud" calculates the same.
+        Assert.Equal("794F676A0F31E64AF9788F6E200AB5A7ACC26574BCC96E7EE536346926808C2C", (address with { Key = "test-server-password" }).KeyProof);
+        Assert.Null(address.KeyProof);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("elevenchars", false)]
+    [InlineData("  elevenchars  ", false)]
+    [InlineData("twelve-chars", true)]
+    public void A_server_password_is_long_enough(string key, bool isFine) => Assert.Equal(isFine, ServerAddress.KeyProblem(key) is null);
 
     [Fact]
     public void Reads_the_fingerprint_in_small_letters_too()

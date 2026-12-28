@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Net.WebSockets;
@@ -39,7 +40,7 @@ public sealed class ServerClient(
             if (ct.IsCancellationRequested)
                 return;
 
-            if (_options.Once || problem is LinkProblem.NotTrusted or LinkProblem.WrongVersion or LinkProblem.LoginFailed or LinkProblem.Replaced or LinkProblem.IdTaken)
+            if (_options.Once || problem is LinkProblem.NotTrusted or LinkProblem.WrongVersion or LinkProblem.LoginFailed or LinkProblem.Replaced or LinkProblem.IdTaken or LinkProblem.WrongServerKey)
             {
                 await onEvent(new LinkChanged(LinkState.Stopped, Problem: problem));
                 return;
@@ -118,7 +119,18 @@ public sealed class ServerClient(
             {
                 using var browser = new ClientWebSocket();
                 browser.Options.KeepAliveInterval = Timeout.InfiniteTimeSpan; // our own pings do that
-                await browser.ConnectAsync(web, connecting.Token);
+                browser.Options.CollectHttpResponseDetails = true;
+                if (server.KeyProof is { } proof)
+                    browser.Options.SetRequestHeader("Authorization", $"Bearer {proof}");
+                try
+                {
+                    await browser.ConnectAsync(web, connecting.Token);
+                }
+                catch (WebSocketException) when (browser.HttpStatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.TooManyRequests)
+                {
+                    return (browser.HttpStatusCode == HttpStatusCode.Unauthorized ? LinkProblem.WrongServerKey : LinkProblem.TooMany, false);
+                }
+
                 await UseAsync(new WebFrames(browser), SHA256.HashData(Encoding.ASCII.GetBytes(server.Host.ToLowerInvariant())), _options.WebPingEvery, _options.WebSilenceLimit);
                 return (LinkProblem.Lost, online);
             }

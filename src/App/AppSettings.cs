@@ -15,8 +15,11 @@ public sealed record SavedAccess(string Id, string Secret);
 
 public sealed record SettingsContent
 {
-    /// <summary>The server for other networks. Null for the one of DeskFerry.</summary>
+    /// <summary>The server for other networks. Everybody brings his own, so there is none at first.</summary>
     public string? InternetServer { get; init; }
+
+    /// <summary>The password of that server, protected by <see cref="ISecretStore"/>.</summary>
+    public string? InternetServerKey { get; init; }
 
     /// <summary>Which of the IDs of its key this PC uses, see <see cref="Core.DeviceId.For"/>.</summary>
     public int IdChoice { get; init; }

@@ -11,7 +11,7 @@ namespace DeskFerry.Server.Tests;
 
 /// <summary>
 /// The real client against the server in the folder "cloud". It runs only if DESKFERRY_CLOUD has its address,
-/// for example ws://127.0.0.1:8787 after "npx wrangler dev".
+/// for example ws://127.0.0.1:8787/#test-server-password after "npx wrangler dev --var SERVER_KEY:test-server-password".
 /// </summary>
 public class CloudTests
 {
@@ -169,6 +169,20 @@ public class CloudTests
     }
 
     [Fact]
+    public async Task Only_those_who_know_the_password_of_the_server_can_use_it()
+    {
+        if (Server is null)
+            return;
+        foreach (var key in new[] { null, "", "wrong-server-password", Server.Key + " " + Server.Key })
+        {
+            await using var stranger = new TestDevice(Server with { Key = key });
+            Assert.Equal(LinkProblem.WrongServerKey, (await stranger.Next<LinkChanged>(l => l.State == LinkState.Stopped)).Problem);
+        }
+
+        await using var friend = await Online();
+    }
+
+    [Fact]
     public async Task Liars_and_nonsense_are_refused()
     {
         if (Server is null)
@@ -190,6 +204,7 @@ public class CloudTests
         foreach (var bytes in new byte[][] { [99], [], [4, 1, 2, 3, 4], [36, 0, 0, 0, 1], [36, 0, 0, 0, 1, 3], [32, 7, 91, 205, 21, 9, 1], new byte[65_538] })
         {
             using var socket = new ClientWebSocket();
+            socket.Options.SetRequestHeader("Authorization", $"Bearer {Server!.KeyProof}");
             await socket.ConnectAsync(Server.Web!, default);
             var frames = new WebFrames(socket);
             using var timeout = new CancellationTokenSource(Wait.Long);
@@ -206,6 +221,7 @@ public class CloudTests
         static async Task<Message?> Talk(Message first, Func<byte[], Message>? second = null)
         {
             using var socket = new ClientWebSocket();
+            socket.Options.SetRequestHeader("Authorization", $"Bearer {Server!.KeyProof}");
             await socket.ConnectAsync(Server!.Web!, default);
             var frames = new WebFrames(socket);
             using var timeout = new CancellationTokenSource(Wait.Long);

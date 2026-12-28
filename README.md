@@ -17,7 +17,8 @@ You need only `DeskFerry.exe` on both PCs.
 3. Type the one-time password that the first PC shows.
 
 PCs in the same network need nothing else, not even the internet. PCs in different networks need a server on the
-internet; one that costs nothing is in this repository, see [docs/server-setup.md](docs/server-setup.md).
+internet. One of the two people starts his own, which costs nothing, and gives its code to the other one: see
+[docs/server-setup.md](docs/server-setup.md).
 
 To reach your own PC while nobody is there, turn on "Unattended access" in its settings and choose an access
 password. It works while you are signed in to Windows on that PC.
@@ -37,8 +38,8 @@ Needs Windows 11 and the .NET 10 SDK.
 
 The server and its tests also build on Linux. The one for Cloudflare can run on your own computer:
 
-    cd cloud && npm install && npx wrangler dev
-    DESKFERRY_CLOUD=ws://127.0.0.1:8787 dotnet test ../tests/Server.Tests/DeskFerry.Server.Tests.csproj
+    cd cloud && npm install && npx wrangler dev --var SERVER_KEY:test-server-password
+    DESKFERRY_CLOUD='ws://127.0.0.1:8787/#test-server-password' dotnet test ../tests/Server.Tests/DeskFerry.Server.Tests.csproj
 
 ## Layout
 

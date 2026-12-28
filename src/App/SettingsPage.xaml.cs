@@ -53,6 +53,12 @@ public partial class SettingsPage : UserControl
         : LockedAccess.IsOutdated ? $"Installed, ID {id}. It is from another version: open the setup and save it again."
         : $"Installed, ID {id}";
 
+    private void CopyServerCode(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is MainViewModel model)
+            MainWindow.Copy(model.UsedServerCode, ShareText, "Copy code for a friend");
+    }
+
     /// <summary>Starts this program once more as an administrator. Windows asks the user first.</summary>
     private async void SetUpLockedAccess(object sender, RoutedEventArgs e)
     {

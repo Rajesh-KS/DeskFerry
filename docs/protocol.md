@@ -24,7 +24,10 @@ Without `#fingerprint` the certificate must pass the normal check for that host 
 
 The one on the web has an address like `wss://name/`. It uses a WebSocket. Each binary message is one frame:
 `u8 type`, `payload`. The texts `ping` and `pong` take the place of `Ping` and `Pong`, every 30 seconds; both
-sides treat a longer silence (75 and 90 seconds) as a lost connection.
+sides treat a longer silence (75 and 90 seconds) as a lost connection. The app opens it with the header
+`Authorization: Bearer PROOF`, where PROOF is SHA-256 over the ASCII text `DeskFerry server password v1` and the
+password of the server in UTF-8, as 64 hex digits in capitals. Without it the answer is 401. A server code for people
+has the form `https://name/#password`.
 
 ## IDs
 

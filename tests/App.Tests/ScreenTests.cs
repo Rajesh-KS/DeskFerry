@@ -45,7 +45,7 @@ public class ScreenTests
 
         await mine.Model.StartAsync();
         await mine.Until(m => m.LinkText == "This network only");
-        await mine.Expect("1-first-start", ["Ready to connect", mine.Model.MyId, "PCs in the same network can connect.", "Connect"], ["Try again", "Internet server, for PCs in different networks"]);
+        await mine.Expect("1-first-start", ["Ready to connect", mine.Model.MyId, "PCs in the same network can connect. For other networks, set an internet server in the settings.", "Connect"], ["Try again", "Internet server, for PCs in different networks"]);
         mine.Click("Copy ID");
         await mine.Until(_ => Clipboard.GetText() == mine.Model.MyId);
 
@@ -60,7 +60,7 @@ public class ScreenTests
         await mine.Until(m => m.PartnerStatus == "Online");
         await mine.Expect("2-ready",
             ["Ready to connect", mine.Model.MyId, mine.Model.Password, "Online", "Connect", "This PC can connect with any PC that is online.", "Copy ID + password"],
-            ["PCs in the same network can connect.", "Accept", "Disconnect", "Cancel", "Enter password", "End-to-end encrypted"]);
+            ["PCs in the same network can connect. For other networks, set an internet server in the settings.", "Accept", "Disconnect", "Cancel", "Enter password", "End-to-end encrypted"]);
 
         await mine.Model.ConnectAsync();
         await other.Until(m => m.Stage == Stage.Asked);
@@ -190,7 +190,9 @@ public class ScreenTests
         other.Model.Page = Page.Settings;
         await other.Expect("16-settings", ["PCs in the same network can find this PC by its ID", "Unattended access", "Unattended access is off", "Turn on", "Access while this PC is locked", "Not installed", "Start DeskFerry when I sign in to Windows", "Name shown to others", "Received files are saved in"], ["This PC is protected", "Write it down before you turn it on. It is not shown again."]);
         await other.Model.EditServer();
-        await other.Expect("16b-server", ["Use the server of DeskFerry again", "Change this only if you run a server yourself. Both PCs need the same one."], []);
+        await other.Expect("16b-server", ["Copy code for a friend", "Use no internet server", $"127.0.0.1:{server.Port}"], []);
+        other.Click("Copy code for a friend");
+        await other.Until(m => Clipboard.GetText() == m.UsedServerCode);
         await other.Model.EditServer();
         other.Model.Settings.SuggestCommand.Execute(null);
         await other.Expect("17-suggested-password", ["Write it down before you turn it on. It is not shown again."], []);

@@ -11,7 +11,9 @@ cannot connect directly, passes their data on. It cannot read screens, files or 
 | Always on | Yes | If you keep it on |
 | Needs | An account at Cloudflare | A public address, TCP and UDP port 7443 |
 
-Both PCs must use the same server.
+DeskFerry comes without such a server, because what is free is limited: everybody brings his own, and gives its code
+only to people who may use it. Both PCs must use the same server, so one of the two people needs one. The other one
+needs no account, only the code.
 
 ## Cloudflare, free
 
@@ -20,18 +22,27 @@ Both PCs must use the same server.
    repository of yours and starts it:
 
    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Rajesh-KS/DeskFerry/tree/main/cloud)
-3. Open the address that you get, for example `https://deskferry.NAME.workers.dev`. It must say
-   "DeskFerry server, protocol 5".
-4. In DeskFerry on both PCs: **Settings**, "Internet server", **Change**, paste the address, **Save**.
+3. The page asks for `SERVER_KEY`. That is the password of your server: 12 to 100 characters that you make up.
+   The example that may stand there does not work, because everybody knows it.
+4. Open the address that you get, for example `https://deskferry.NAME.workers.dev`. It must say "Ready."
+   If it says "Not ready", set the secret `SERVER_KEY` in the settings of the Worker, under "Variables and Secrets".
+5. In DeskFerry: **Settings**, "Internet server", **Change**, type the address and the password, **Save**.
    The bottom left then says "Online".
+6. Press **Copy code for a friend** and send it to the person with the other PC. There: **Settings**,
+   "Internet server", **Change**, paste it, **Save**. That is needed only once.
+
+The code contains the password of the server. It does not open any PC: for that, the password of the PC is needed.
+To lock everybody out, change `SERVER_KEY` and give the new code to those who may stay.
 
 `NAME` is the same for everything in your account and everyone who uses your server can see it. You can change it
 on the page "Workers & Pages".
 
 What is free there per day (December 2026): 100,000 requests and 13,000 GB-seconds. DeskFerry uses one object
 that sleeps when nobody talks, and 20 messages count as one request. An open app needs about 150 requests a day at
-most, because of its pings. Data of a session counts only while the two PCs cannot connect directly. If a limit is
-reached, the server stops until midnight UTC; nothing is charged. PCs in the same network do not notice.
+most, because of its pings. A session counts only while the two PCs cannot connect directly; then the limit is
+reached after very roughly 3 to 9 hours a day for all sessions together. That is a calculation, not a measurement.
+If a limit is reached, the server stops until midnight UTC; nothing is charged. PCs in the same network do not notice.
+Strangers without the password are refused before they cost more than one request each.
 
 The numbers in `cloud/wrangler.jsonc` limit how many new IDs and connections one internet address can have.
 
